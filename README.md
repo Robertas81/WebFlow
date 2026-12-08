@@ -9,18 +9,49 @@ libraries, no npm packages needed. Node.js 18+ is enough.
 
 ## Quick start
 
+**Prerequisite:** Node.js 18 or newer (check with `node -v`). No `npm install` —
+the project has zero dependencies.
+
+### Option A — clone with git
+
 ```powershell
-# Get the code — clone it, or download & unzip the repository to any folder:
 git clone https://github.com/Robertas81/WebFlow.git
 cd WebFlow
-
-# Start the server (no npm install needed — zero dependencies):
 node server.js
 ```
 
-Open **http://127.0.0.1:8787** — the editor appears.
+### Option B — download the ZIP (no git needed)
 
-> If port 8787 is busy: `$env:PORT=8790; node server.js`
+1. On the GitHub page press the green **Code** button → **Download ZIP**.
+2. Unzip it to any folder, e.g. `C:\WebFlow`.
+3. Open a terminal **in that folder** and start the server:
+
+```powershell
+cd C:\WebFlow        ← the folder you unzipped to
+node server.js
+```
+
+### Start the server
+
+Whichever option you picked, the last command is always:
+
+```powershell
+node server.js
+```
+
+You should see:
+
+```
+WebFlow tester running at http://127.0.0.1:8787
+Browser: Google Chrome (C:\Program Files\Google\Chrome\Application\chrome.exe)
+Demo site:     http://127.0.0.1:8787/demo/login.html
+```
+
+**Leave that terminal window open** — it is the server. Now open
+**http://127.0.0.1:8787** in your browser and the editor appears.
+
+> If port 8787 is busy: `$env:PORT=8790; node server.js` (then open
+> `http://127.0.0.1:8790` instead).
 
 ### Try the bundled demo flow
 
