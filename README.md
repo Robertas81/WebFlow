@@ -1,3 +1,7 @@
+<img width="1414" height="965" alt="image" src="https://github.com/user-attachments/assets/a5cd423d-a7f8-49d9-ad6b-6ddd96de4ed1" />
+
+
+
 # 🧩 WebFlow — modular web test builder
 
 A zero-dependency, "constructor"-style app for building and running HTTP web tests
