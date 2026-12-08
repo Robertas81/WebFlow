@@ -175,6 +175,12 @@ dialog). Files live in `blueprints/`.
   Settings, a positive value = wait that long for this block only (it overrides
   the global limit for the step). Raise the global value, set a per-block
   timeout, or add a *Wait for element* block before the failing step.
+- **"I set Timeout 5000 / 10000 but the run is still fast"** — expected:
+  the timeout is a **maximum wait before failing**, not a pause. When the
+  element or page is already ready (always true on the local demo), the step
+  finishes immediately, so a healthy run takes the same time whatever value
+  you set — the value only changes how long a block waits *before it fails*.
+  To deliberately pause a flow, add a **Fixed delay** block instead.
 - **Click does nothing** — switch the block's *Click mode* to `dom`.
 - **Port 8787 in use** — `$env:PORT=8790; node server.js`.
 - Runs are executed in an isolated browser profile under `.chrome-profiles/`,
