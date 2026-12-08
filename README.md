@@ -180,7 +180,13 @@ dialog). Files live in `blueprints/`.
   element or page is already ready (always true on the local demo), the step
   finishes immediately, so a healthy run takes the same time whatever value
   you set — the value only changes how long a block waits *before it fails*.
-  To deliberately pause a flow, add a **Fixed delay** block instead.
+  To deliberately pause, set a block's **Fixed delay (ms)** parameter or add a
+  *Fixed delay* block.
+- **Slow the whole flow down** — every block also has a **Fixed delay (ms)**
+  parameter (default `0` = no pause): after that block finishes, the flow
+  pauses for that long. Handy for demos and for following a run step by
+  step. For a standalone pause between steps, keep using the *Fixed delay*
+  block.
 - **Click does nothing** — switch the block's *Click mode* to `dom`.
 - **Port 8787 in use** — `$env:PORT=8790; node server.js`.
 - Runs are executed in an isolated browser profile under `.chrome-profiles/`,
