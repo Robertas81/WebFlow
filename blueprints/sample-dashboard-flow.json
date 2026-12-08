@@ -9,8 +9,8 @@
   },
   "variables": [
     { "name": "link1", "value": "http://127.0.0.1:8787/demo/login.html", "secret": false },
-    { "name": "username", "value": "demo_user", "secret": false },
-    { "name": "password", "value": "demo_pass", "secret": true },
+    { "name": "username", "value": "j.thorne@northwind-portal.io", "secret": false },
+    { "name": "password", "value": "N0rthW1nd!Trav3l#2024", "secret": true },
     { "name": "value1", "value": "TEST-42", "secret": false }
   ],
   "nodes": [

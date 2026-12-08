@@ -10,7 +10,11 @@ libraries, no npm packages needed. Node.js 18+ is enough.
 ## Quick start
 
 ```powershell
-cd C:\Users\squad\Documents\Strata\Workspace\webflow-tester
+# Get the code — clone it, or download & unzip the repository to any folder:
+git clone https://github.com/Robertas81/WebFlow.git
+cd WebFlow
+
+# Start the server (no npm install needed — zero dependencies):
 node server.js
 ```
 
@@ -24,7 +28,8 @@ The demo site (login → dashboard → order form → results) is served from th
 server. In the editor press **Demo flow**, then **▶ Run**:
 
 1. Chrome opens `http://127.0.0.1:8787/demo/login.html`
-2. Signs in as `demo_user` / `demo_pass` (variables — the password is masked in the log)
+2. Signs in as `j.thorne@northwind-portal.io` / `N0rthW1nd!Trav3l#2024`
+   (variables — the password is masked in the log)
 3. Clicks **Menu ▾** (`#header1`) and picks **Order form** (`#line1`)
 4. Types `TEST-42` into the free field (`#field1`), selects *Premium* in
    `#dropdown1`, *item1* in `#field2`, *High* in `#dropdown2`, submits
