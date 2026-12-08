@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebFlow — modular web test builder</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧩</text></svg>">
+</head>
+<body>
+  <header id="toolbar">
+    <div class="brand">🧩 WebFlow <span class="brand-sub">web test builder</span></div>
+    <input id="bp-name" class="bp-name" spellcheck="false" title="Blueprint name">
+    <span id="flash" class="flash"></span>
+    <div class="toolbar-actions">
+      <button id="btn-new" title="Start a new blueprint">New</button>
+      <button id="btn-load" title="Load a saved blueprint">Load</button>
+      <button id="btn-save" class="primary" title="Save blueprint (Ctrl+S)">💾 Save</button>
+      <span class="sep"></span>
+      <button id="btn-demo" title="Load the bundled demo flow">Demo flow</button>
+      <button id="btn-record" class="rec" title="Open a browser, record your interactions and turn them into blocks">⏺ Record</button>
+      <button id="btn-settings" title="Run settings">⚙ Settings</button>
+      <span class="sep"></span>
+      <button id="btn-run" class="run" title="Run blueprint (Ctrl+Enter)">▶ Run</button>
+      <button id="btn-stop" class="stop" disabled title="Stop the running blueprint">■ Stop</button>
+      <span id="run-status" class="run-status"></span>
+    </div>
+  </header>
+
+  <main>
+    <aside id="palette">
+      <div class="panel-title">Block palette <span class="muted small">click to add</span></div>
+      <div id="palette-list"></div>
+    </aside>
+
+    <section id="canvas-wrap">
+      <div id="canvas">
+        <svg id="edges" width="3600" height="2600">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#5a7bd6"></path>
+            </marker>
+          </defs>
+        </svg>
+        <div id="nodes"></div>
+      </div>
+      <div id="canvas-hint" class="hidden">
+        <div class="hint-box">
+          🧩 Your blueprint is empty<br>
+          <span class="muted">Click blocks in the palette to add them, then drag from a block's bottom handle to another block to connect the flow.</span>
+        </div>
+      </div>
+    </section>
+
+    <aside id="inspector">
+      <div class="tabs">
+        <button data-tab="block" class="active">Block</button>
+        <button data-tab="vars">Variables</button>
+        <button data-tab="steps">Steps</button>
+        <button data-tab="settings">Settings</button>
+      </div>
+      <div id="tab-block" class="tab-page active"></div>
+      <div id="tab-vars" class="tab-page"></div>
+      <div id="tab-steps" class="tab-page"></div>
+      <div id="tab-settings" class="tab-page"></div>
+    </aside>
+  </main>
+
+  <footer id="logbar">
+    <div class="log-head">
+      <span class="panel-title">Run log</span>
+      <span id="log-summary" class="log-summary"></span>
+      <button id="btn-clear-log">Clear</button>
+    </div>
+    <div id="log"></div>
+  </footer>
+
+  <div id="modal-backdrop" class="hidden"><div id="modal"></div></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

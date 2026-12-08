@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Demo — Sign in</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    body { display:flex; align-items:center; justify-content:center; min-height:100vh; background:linear-gradient(160deg,#0f1420,#131b30); }
+    .card { width:380px; padding:34px 32px; background:var(--panel); border:1px solid var(--border2); border-radius:16px; box-shadow:0 24px 60px rgba(0,0,0,.45); }
+    .card h1 { margin:0 0 4px; font-size:22px; }
+    .card p.sub { margin:0 0 24px; color:var(--muted); font-size:13px; }
+    .card .field { margin-bottom:16px; }
+    .card button[type=submit] { width:100%; padding:10px; background:#24406e; border-color:#35598f; font-weight:600; }
+    .card button[type=submit]:hover { border-color:var(--accent); }
+    .error { display:none; margin-top:14px; padding:10px 12px; border-radius:9px; background:rgba(255,93,93,.12); border:1px solid rgba(255,93,93,.5); color:#ffb9b9; font-size:13px; }
+    .error.show { display:block; }
+    .hint { margin-top:18px; color:var(--muted); font-size:12px; line-height:1.6; }
+    .hint code { background:var(--panel2); padding:2px 6px; border-radius:5px; font-family:var(--mono); }
+  </style>
+</head>
+<body>
+  <form class="card" id="loginForm">
+    <h1>Acme Portal</h1>
+    <p class="sub">Demo login page for WebFlow testing</p>
+
+    <div class="field">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" placeholder="your username">
+    </div>
+
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="your password">
+    </div>
+
+    <button type="submit" id="loginBtn">Sign in</button>
+
+    <div class="error" id="loginError">Invalid username or password.</div>
+
+    <div class="hint">
+      Demo credentials:<br>
+      username <code>demo_user</code> · password <code>demo_pass</code>
+    </div>
+  </form>
+
+  <script>
+    document.getElementById('loginForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var user = document.getElementById('username').value.trim();
+      var pass = document.getElementById('password').value;
+      var err = document.getElementById('loginError');
+      if (user === 'demo_user' && pass === 'demo_pass') {
+        sessionStorage.setItem('wf_user', user);
+        window.location.href = '/demo/dashboard.html';
+      } else {
+        err.classList.add('show');
+      }
+    });
+  </script>
+</body>
+</html>

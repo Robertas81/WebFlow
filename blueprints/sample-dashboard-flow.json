@@ -1,0 +1,55 @@
+{
+  "name": "sample-dashboard-flow",
+  "settings": {
+    "browserPath": "",
+    "headless": false,
+    "keepOpen": false,
+    "stepTimeoutMs": 20000,
+    "continueOnError": false
+  },
+  "variables": [
+    { "name": "link1", "value": "http://127.0.0.1:8787/demo/login.html", "secret": false },
+    { "name": "username", "value": "demo_user", "secret": false },
+    { "name": "password", "value": "demo_pass", "secret": true },
+    { "name": "value1", "value": "TEST-42", "secret": false }
+  ],
+  "nodes": [
+    { "id": "n01", "type": "browser.open", "title": "Open portal (link1)", "x": 80, "y": 60, "params": { "url": "${link1}" } },
+    { "id": "n02", "type": "wait.element", "title": "Wait for username field", "x": 80, "y": 230, "params": { "selector": "#username", "visible": true, "timeoutMs": 0 } },
+    { "id": "n03", "type": "input.text", "title": "Enter username", "x": 80, "y": 400, "params": { "selector": "#username", "value": "${username}", "clear": true } },
+    { "id": "n04", "type": "input.text", "title": "Enter password", "x": 80, "y": 570, "params": { "selector": "#password", "value": "${password}", "clear": true } },
+    { "id": "n05", "type": "click.element", "title": "Click Sign in", "x": 80, "y": 740, "params": { "selector": "#loginBtn", "mode": "auto" } },
+    { "id": "n06", "type": "wait.navigation", "title": "Wait for dashboard", "x": 80, "y": 910, "params": { "timeoutMs": 0 } },
+    { "id": "n07", "type": "click.element", "title": "Click header menu (header1)", "x": 80, "y": 1080, "params": { "selector": "#header1", "mode": "auto" } },
+    { "id": "n08", "type": "click.element", "title": "Pick menu item (line1)", "x": 80, "y": 1250, "params": { "selector": "#line1", "mode": "auto" } },
+    { "id": "n09", "type": "wait.navigation", "title": "Wait for form page", "x": 80, "y": 1420, "params": { "timeoutMs": 0 } },
+    { "id": "n10", "type": "wait.element", "title": "Wait for free field (field1)", "x": 80, "y": 1590, "params": { "selector": "#field1", "visible": true, "timeoutMs": 0 } },
+    { "id": "n11", "type": "input.text", "title": "Type value into field1", "x": 80, "y": 1760, "params": { "selector": "#field1", "value": "${value1}", "clear": true } },
+    { "id": "n12", "type": "select.dropdown", "title": "Choose dropdown1 option", "x": 80, "y": 1930, "params": { "selector": "#dropdown1", "by": "label", "option": "Premium", "saveTo": "" } },
+    { "id": "n13", "type": "select.dropdown", "title": "Choose item1 in field2", "x": 80, "y": 2100, "params": { "selector": "#field2", "by": "value", "option": "item1", "saveTo": "" } },
+    { "id": "n14", "type": "select.dropdown", "title": "Choose dropdown2 option", "x": 80, "y": 2270, "params": { "selector": "#dropdown2", "by": "label", "option": "High", "saveTo": "" } },
+    { "id": "n15", "type": "click.element", "title": "Submit order", "x": 80, "y": 2440, "params": { "selector": "#submitBtn", "mode": "auto" } },
+    { "id": "n16", "type": "wait.navigation", "title": "Wait for results page", "x": 80, "y": 2610, "params": { "timeoutMs": 0 } },
+    { "id": "n17", "type": "assert.text", "title": "Verify value on results", "x": 80, "y": 2780, "params": { "selector": "#summary", "expected": "${value1}", "caseSensitive": false } },
+    { "id": "n18", "type": "screenshot.capture", "title": "Screenshot final page", "x": 80, "y": 2950, "params": { "name": "demo-final" } }
+  ],
+  "edges": [
+    { "id": "e01", "from": "n01", "to": "n02" },
+    { "id": "e02", "from": "n02", "to": "n03" },
+    { "id": "e03", "from": "n03", "to": "n04" },
+    { "id": "e04", "from": "n04", "to": "n05" },
+    { "id": "e05", "from": "n05", "to": "n06" },
+    { "id": "e06", "from": "n06", "to": "n07" },
+    { "id": "e07", "from": "n07", "to": "n08" },
+    { "id": "e08", "from": "n08", "to": "n09" },
+    { "id": "e09", "from": "n09", "to": "n10" },
+    { "id": "e10", "from": "n10", "to": "n11" },
+    { "id": "e11", "from": "n11", "to": "n12" },
+    { "id": "e12", "from": "n12", "to": "n13" },
+    { "id": "e13", "from": "n13", "to": "n14" },
+    { "id": "e14", "from": "n14", "to": "n15" },
+    { "id": "e15", "from": "n15", "to": "n16" },
+    { "id": "e16", "from": "n16", "to": "n17" },
+    { "id": "e17", "from": "n17", "to": "n18" }
+  ]
+}

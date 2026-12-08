@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Demo — Order form</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    body { background:#0f1420; min-height:100vh; }
+    .back { display:inline-block; margin:20px 26px 0; color:var(--muted); text-decoration:none; font-size:13px; }
+    .back:hover { color:var(--text); }
+    main { max-width:640px; margin:24px auto 60px; padding:0 26px; }
+    h1 { font-size:24px; margin:0 0 8px; }
+    .sub { color:var(--muted); margin:0 0 26px; }
+    .panel { background:var(--panel); border:1px solid var(--border2); border-radius:14px; padding:26px 28px; }
+    .field { margin-bottom:18px; }
+    .field label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+    .field .req { color:#ff9c9c; }
+    button[type=submit] { width:100%; padding:11px; background:#14532d; border-color:#1f7a44; color:#c9f7d9; font-weight:600; font-size:15px; }
+    button[type=submit]:hover { border-color:var(--green); }
+    .error { display:none; margin-top:14px; padding:10px 12px; border-radius:9px; background:rgba(255,93,93,.12); border:1px solid rgba(255,93,93,.5); color:#ffb9b9; font-size:13px; }
+    .error.show { display:block; }
+  </style>
+</head>
+<body>
+  <a class="back" href="/demo/dashboard.html">← Back to dashboard</a>
+  <main>
+    <h1>New order</h1>
+    <p class="sub">Fill in the free field, pick the options and submit.</p>
+
+    <form class="panel" id="orderForm">
+      <div class="field">
+        <label for="field1">Order reference <span class="req">*</span></label>
+        <input id="field1" name="field1" type="text" placeholder="e.g. TEST-42">
+      </div>
+
+      <div class="field">
+        <label for="dropdown1">Plan</label>
+        <select id="dropdown1" name="dropdown1">
+          <option value="basic">Basic</option>
+          <option value="premium">Premium</option>
+          <option value="enterprise">Enterprise</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="field2">Shipping method</label>
+        <select id="field2" name="field2">
+          <option value="item1">item1 — Standard post</option>
+          <option value="item2">item2 — Courier</option>
+          <option value="item3">item3 — Pickup point</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="dropdown2">Delivery speed</label>
+        <select id="dropdown2" name="dropdown2">
+          <option value="low">Low</option>
+          <option value="high">High</option>
+          <option value="overnight">Overnight</option>
+        </select>
+      </div>
+
+      <button type="submit" id="submitBtn">Submit order</button>
+      <div class="error" id="formError">Please fill in the order reference.</div>
+    </form>
+  </main>
+
+  <script>
+    document.getElementById('orderForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var ref = document.getElementById('field1').value.trim();
+      var err = document.getElementById('formError');
+      if (!ref) {
+        err.classList.add('show');
+        return;
+      }
+      err.classList.remove('show');
+      var order = {
+        ref: ref,
+        plan: document.getElementById('dropdown1').value,
+        planLabel: document.getElementById('dropdown1').selectedOptions[0].textContent,
+        shipping: document.getElementById('field2').value,
+        shippingLabel: document.getElementById('field2').selectedOptions[0].textContent,
+        speed: document.getElementById('dropdown2').value,
+        speedLabel: document.getElementById('dropdown2').selectedOptions[0].textContent,
+      };
+      sessionStorage.setItem('wf_order', JSON.stringify(order));
+      window.location.href = '/demo/results.html';
+    });
+  </script>
+</body>
+</html>

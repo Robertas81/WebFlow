@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Demo — Order results</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    body { background:#0f1420; min-height:100vh; }
+    .back { display:inline-block; margin:20px 26px 0; color:var(--muted); text-decoration:none; font-size:13px; }
+    .back:hover { color:var(--text); }
+    main { max-width:640px; margin:24px auto 60px; padding:0 26px; }
+    h1 { font-size:24px; margin:0 0 8px; }
+    .sub { color:var(--muted); margin:0 0 26px; }
+    .panel { background:var(--panel); border:1px solid var(--border2); border-radius:14px; padding:26px 28px; }
+    #summary { line-height:1.9; font-size:15px; }
+    #summary .ok { color:var(--green); font-weight:600; }
+    .again { display:inline-block; margin-top:20px; color:var(--muted); font-size:13px; }
+    .again:hover { color:var(--text); }
+  </style>
+</head>
+<body>
+  <a class="back" href="/demo/dashboard.html">← Back to dashboard</a>
+  <main>
+    <h1>Order confirmed</h1>
+    <p class="sub">Here is what you submitted:</p>
+    <div class="panel">
+      <div id="summary">Loading…</div>
+      <a class="again" href="/demo/form.html">Place another order</a>
+    </div>
+  </main>
+
+  <script>
+    var el = document.getElementById('summary');
+    var order = null;
+    try { order = JSON.parse(sessionStorage.getItem('wf_order') || 'null'); } catch (e) { /* ignore */ }
+    if (order) {
+      el.innerHTML =
+        '<span class="ok">✔ Order recorded successfully.</span><br>' +
+        'Order reference: <b>' + String(order.ref).replace(/</g, '&lt;') + '</b><br>' +
+        'Plan: <b>' + String(order.planLabel).replace(/</g, '&lt;') + '</b><br>' +
+        'Shipping: <b>' + String(order.shippingLabel).replace(/</g, '&lt;') + '</b><br>' +
+        'Speed: <b>' + String(order.speedLabel).replace(/</g, '&lt;') + '</b>';
+    } else {
+      el.textContent = 'No order found in this session. Submit the demo form first.';
+    }
+  </script>
+</body>
+</html>

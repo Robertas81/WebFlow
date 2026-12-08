@@ -1,0 +1,13 @@
+{
+  "name": "webflow-tester",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Modular visual builder for automated web-page tests: blocks, variables, connections and steps. Drives real Chrome via the DevTools Protocol with zero npm dependencies.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,11 @@
+# Runtime artifacts — regenerated automatically
+.chrome-profiles/
+screenshots/
+
+# OS / editor noise
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Dependencies (none required, but keep out if ever added)
+node_modules/
