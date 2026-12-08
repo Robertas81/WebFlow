@@ -138,8 +138,12 @@ dialog). Files live in `blueprints/`.
 
 - **"Cannot find Chrome or Edge"** — set the executable path in Settings
   (⚙), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
-- **A step times out** — increase *Step timeout (ms)* in Settings, or add a
-  *Wait for element* block before the failing step.
+- **A step times out** — every block that waits for something (navigate,
+  click, enter text, select, read, assert, *Wait for element*) has its own
+  **Timeout (ms)** parameter: `0` = follow the global *Step timeout (ms)* from
+  Settings, a positive value = wait that long for this block only (it overrides
+  the global limit for the step). Raise the global value, set a per-block
+  timeout, or add a *Wait for element* block before the failing step.
 - **Click does nothing** — switch the block's *Click mode* to `dom`.
 - **Port 8787 in use** — `$env:PORT=8790; node server.js`.
 - Runs are executed in an isolated browser profile under `.chrome-profiles/`,
