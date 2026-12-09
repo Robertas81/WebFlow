@@ -1,6 +1,13 @@
 # Runtime artifacts — regenerated automatically
 .chrome-profiles/
 screenshots/
+runs/
+
+# Local secrets / environment overrides & blueprint variable values (never sync to GitHub)
+.env
+.env.local
+variables/
+*.vars.json
 
 # OS / editor noise
 Thumbs.db

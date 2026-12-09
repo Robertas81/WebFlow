@@ -13,44 +13,70 @@
     <input id="bp-name" class="bp-name" spellcheck="false" title="Blueprint name">
     <span id="flash" class="flash"></span>
     <div class="toolbar-actions">
+      <button id="btn-undo" disabled title="Undo (Ctrl+Z)">↶</button>
+      <button id="btn-redo" disabled title="Redo (Ctrl+Y)">↷</button>
+      <span class="sep"></span>
       <button id="btn-new" title="Start a new blueprint">New</button>
       <button id="btn-load" title="Load a saved blueprint">Load</button>
       <button id="btn-save" class="primary" title="Save blueprint (Ctrl+S)">💾 Save</button>
+      <button id="btn-history" title="View recent run history & diagnostics">📜 Runs</button>
       <span class="sep"></span>
+      <button id="btn-validate" class="val-btn val-ok" title="Run pre-flight blueprint validation">✓ Valid</button>
       <button id="btn-demo" title="Load the bundled demo flow">Demo flow</button>
-      <button id="btn-record" class="rec" title="Open a browser, record your interactions and turn them into blocks">⏺ Record</button>
+      <button id="btn-record" class="rec" title="Open a browser, record interactions and turn them into blocks">⏺ Record</button>
       <button id="btn-settings" title="Run settings">⚙ Settings</button>
       <span class="sep"></span>
-      <button id="btn-run" class="run" title="Run blueprint (Ctrl+Enter)">▶ Run</button>
-      <button id="btn-stop" class="stop" disabled title="Stop the running blueprint">■ Stop</button>
+      <button id="btn-run" class="run" title="Run full blueprint (Ctrl+Enter)">▶ Run</button>
+      <button id="btn-run-from" class="run-from" disabled title="Run flow starting from the selected block">▶ From selected</button>
+      <button id="btn-stop" class="stop" disabled title="Stop the running blueprint immediately">■ Stop</button>
       <span id="run-status" class="run-status"></span>
     </div>
   </header>
 
   <main>
     <aside id="palette">
-      <div class="panel-title">Block palette <span class="muted small">click to add</span></div>
+      <div class="panel-title">Block palette <span class="muted small">drag or click</span></div>
       <div id="palette-list"></div>
     </aside>
 
-    <section id="canvas-wrap">
-      <div id="canvas">
-        <svg id="edges" width="3600" height="2600">
-          <defs>
-            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#5a7bd6"></path>
-            </marker>
-          </defs>
-        </svg>
-        <div id="nodes"></div>
+    <div id="canvas-stage">
+      <div id="zoom-bar" class="zoom-bar" title="Ctrl+Wheel to zoom · Space+Drag or Middle-drag to pan">
+        <button id="btn-zoom-out" title="Zoom out">−</button>
+        <button id="btn-zoom-reset" title="Reset zoom"><span id="zoom-level">100%</span></button>
+        <button id="btn-zoom-in" title="Zoom in">+</button>
+        <button id="btn-zoom-fit" title="Fit all blocks to view">Fit</button>
       </div>
-      <div id="canvas-hint" class="hidden">
-        <div class="hint-box">
-          🧩 Your blueprint is empty<br>
-          <span class="muted">Click blocks in the palette to add them, then drag from a block's bottom handle to another block to connect the flow.</span>
+      <section id="canvas-wrap">
+        <div id="canvas">
+          <svg id="edges" width="3600" height="2600">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#5a7bd6"></path>
+              </marker>
+              <marker id="arrow-bypass" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#ffb020"></path>
+              </marker>
+              <marker id="arrow-true" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#35c46f"></path>
+              </marker>
+              <marker id="arrow-false" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#ff6b6b"></path>
+              </marker>
+              <marker id="arrow-error" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#ff4757"></path>
+              </marker>
+            </defs>
+          </svg>
+          <div id="nodes"></div>
         </div>
-      </div>
-    </section>
+        <div id="canvas-hint" class="hidden">
+          <div class="hint-box">
+            🧩 Your blueprint is empty<br>
+            <span class="muted">Click blocks in the palette to add them, then drag from a block's bottom handle to connect. Enable <b>Bypass</b> on any block to activate its <b>⤼ Bypass pointer</b> and skip parts of a chain.</span>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <aside id="inspector">
       <div class="tabs">
@@ -70,6 +96,7 @@
     <div class="log-head">
       <span class="panel-title">Run log</span>
       <span id="log-summary" class="log-summary"></span>
+      <button id="btn-resume-rec" class="rec small hidden" title="Resume recording new steps from where this flow finished">⏺ Resume recording</button>
       <button id="btn-clear-log">Clear</button>
     </div>
     <div id="log"></div>
@@ -77,6 +104,6 @@
 
   <div id="modal-backdrop" class="hidden"><div id="modal"></div></div>
 
-  <script src="/app.js"></script>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>
