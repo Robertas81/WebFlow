@@ -91,7 +91,7 @@ export function openLoadModal(applyBlueprint) {
         nm.textContent = item.displayName || item.name;
         const metaLine = document.createElement('div');
         metaLine.className = 'muted small';
-        metaLine.textContent = (item.nodeCount != null ? item.nodeCount + ' blocks · ' : '') + new Date(item.mtime).toLocaleString();
+        metaLine.textContent = (item.nodeCount != null ? item.nodeCount + ' bricks · ' : '') + new Date(item.mtime).toLocaleString();
         info.append(nm, metaLine);
 
         const load = document.createElement('button');

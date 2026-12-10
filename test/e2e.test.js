@@ -33,6 +33,7 @@ describe('End-to-End headless browser suite', { skip: !browser ? 'No Chrome/Edge
     server = createServer({
       rootDir: repoRoot,
       blueprintsDir: path.join(repoRoot, 'blueprints'),
+      blockTemplatesDir: path.join(tmpDir, 'block-templates'),
       screenshotsDir: path.join(tmpDir, 'screenshots'),
       profilesDir: path.join(tmpDir, 'profiles'),
       runsDir: path.join(tmpDir, 'runs'),
@@ -329,8 +330,90 @@ describe('End-to-End headless browser suite', { skip: !browser ? 'No Chrome/Edge
         const fromBtnDisabled = document.querySelector('#btn-run-from').disabled;
         return { testBtns, nodes, fromBtnDisabled };
       })()`);
-      assert.equal(uiBtns.testBtns, uiBtns.nodes, 'Every block must have a Test button');
-      assert.equal(uiBtns.fromBtnDisabled, false, 'Run from selected should be enabled when a single block is selected');
+      assert.equal(uiBtns.testBtns, uiBtns.nodes, 'Every brick must have a Test button');
+      assert.equal(uiBtns.fromBtnDisabled, false, 'Run from selected should be enabled when a single brick is selected');
+
+      // 6. Group multiple bricks into a Block -> verify horizontal center alignment, description, Save to Palette, and Monolit grouping!
+      // Deliberately misalign n01 horizontally before marquee-selecting n01 & n02
+      const groupResult = await page.evaluate(`(async () => {
+        const n1El = document.querySelector('.node[data-id="n01"]');
+        const n2El = document.querySelector('.node[data-id="n02"]');
+        const n3El = document.querySelector('.node[data-id="n03"]');
+        // Shift n01 right via drag-like mouse click on n01 and shift-select n02
+        const r1 = n1El.getBoundingClientRect();
+        const r2 = n2El.getBoundingClientRect();
+        // Shift-select n01 and n02 directly
+        n1El.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: r1.left + 20, clientY: r1.top + 20 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: r1.left + 20, clientY: r1.top + 20 }));
+        n2El.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, shiftKey: true, clientX: r2.left + 20, clientY: r2.top + 20 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, shiftKey: true, clientX: r2.left + 20, clientY: r2.top + 20 }));
+
+        // Click "Group into Block" button in inspector
+        const mkBlockBtn = Array.from(document.querySelectorAll('#tab-block button')).find((b) => b.textContent.includes('Group into Block'));
+        if (!mkBlockBtn) return { error: 'Missing Group into Block button' };
+        mkBlockBtn.click();
+
+        const blockFrame = document.querySelector('.block-frame');
+        const b1Rect = document.querySelector('.node[data-id="n01"]').getBoundingClientRect();
+        const b2Rect = document.querySelector('.node[data-id="n02"]').getBoundingClientRect();
+        const cx1 = b1Rect.left + b1Rect.width / 2;
+        const cx2 = b2Rect.left + b2Rect.width / 2;
+
+        // Fill Block description & save Block to Palette
+        const descArea = document.querySelector('#tab-block textarea');
+        descArea.value = 'Opens portal and waits for username';
+        descArea.dispatchEvent(new Event('input', { bubbles: true }));
+        const saveTplBtn = Array.from(document.querySelectorAll('#tab-block button')).find((b) => b.textContent.includes('Save Block to Palette'));
+        saveTplBtn.click();
+        await new Promise((r) => setTimeout(r, 250));
+        const savedInPalette = document.querySelectorAll('#palette-list .pal-saved-block').length;
+
+        // Shift-select n03 alongside the selected Block, then Group into Monolit
+        const r3 = document.querySelector('.node[data-id="n03"]').getBoundingClientRect();
+        document.querySelector('.node[data-id="n03"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, shiftKey: true, clientX: r3.left + 20, clientY: r3.top + 20 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, shiftKey: true, clientX: r3.left + 20, clientY: r3.top + 20 }));
+        const mkMonolitBtn = Array.from(document.querySelectorAll('#tab-block button')).find((b) => b.textContent.includes('Group into Monolit'));
+        if (!mkMonolitBtn) return { error: 'Missing Group into Monolit button' };
+        mkMonolitBtn.click();
+
+        const monolitFrame = document.querySelector('.monolit-frame');
+        const mDesc = document.querySelector('#tab-block textarea');
+        mDesc.value = 'End-to-end login start flow';
+        mDesc.dispatchEvent(new Event('input', { bubbles: true }));
+        const mDescRendered = document.querySelector('.monolit-frame .monolit-desc')?.textContent || '';
+
+        const m1 = document.querySelector('.node[data-id="n01"]').getBoundingClientRect();
+        const m2 = document.querySelector('.node[data-id="n02"]').getBoundingClientRect();
+        const m3 = document.querySelector('.node[data-id="n03"]').getBoundingClientRect();
+        const blkRect = document.querySelector('.block-frame').getBoundingClientRect();
+        const mCxDiff = Math.abs((m1.left + m1.width / 2) - (m3.left + m3.width / 2));
+        const innerBrickGap = Math.round(m2.top - (m1.top + m1.height));
+        const monolitUnitGap = Math.round(m3.top - (blkRect.top + blkRect.height));
+        const hasSpaceEvenlyBtn = Array.from(document.querySelectorAll('#tab-block button')).some((b) => b.textContent.includes('Space evenly'));
+
+        return {
+          hasBlockFrame: !!blockFrame,
+          blockCenterDiff: Math.abs(cx1 - cx2),
+          savedInPalette,
+          hasMonolitFrame: !!monolitFrame,
+          mDescRendered,
+          mCxDiff,
+          innerBrickGap,
+          monolitUnitGap,
+          hasSpaceEvenlyBtn,
+        };
+      })()`, { awaitPromise: true });
+
+      assert.equal(groupResult.error, undefined, groupResult.error);
+      assert.equal(groupResult.hasBlockFrame, true, 'Block frame must render on canvas');
+      assert.ok(groupResult.blockCenterDiff <= 2, 'Bricks in Block must be horizontally center-aligned, diff=' + groupResult.blockCenterDiff);
+      assert.equal(groupResult.savedInPalette, 1, 'Saved Block must appear in Saved Blocks palette section');
+      assert.equal(groupResult.hasMonolitFrame, true, 'Monolit frame must render on canvas');
+      assert.equal(groupResult.mDescRendered, 'End-to-end login start flow');
+      assert.ok(groupResult.mCxDiff <= 2, 'Bricks & Blocks in Monolit must be horizontally center-aligned, diff=' + groupResult.mCxDiff);
+      assert.ok(Math.abs(groupResult.innerBrickGap - 42) <= 2, 'Bricks inside Block must be spaced evenly vertically (42px), got ' + groupResult.innerBrickGap);
+      assert.ok(Math.abs(groupResult.monolitUnitGap - 44) <= 2, 'Units inside Monolit must be spaced evenly vertically (44px), got ' + groupResult.monolitUnitGap);
+      assert.equal(groupResult.hasSpaceEvenlyBtn, true, 'Monolit inspector must include Space evenly button');
     } finally {
       if (page) await page.close();
       killBrowser(b.pid);

@@ -11,7 +11,17 @@ async function jsonFetch(url, opts = {}) {
 
 export const api = {
   getHealth: () => jsonFetch('/api/health'),
+  getBricks: () => jsonFetch('/api/bricks'),
   getBlocks: () => jsonFetch('/api/blocks'),
+  listBlockTemplates: () => jsonFetch('/api/block-templates'),
+  saveBlockTemplate: (template) =>
+    jsonFetch('/api/block-templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ template }),
+    }),
+  deleteBlockTemplate: (id) =>
+    jsonFetch('/api/block-templates/' + encodeURIComponent(id), { method: 'DELETE' }),
   listBlueprints: () => jsonFetch('/api/blueprints'),
   getBlueprint: (name) => jsonFetch('/api/blueprints/' + encodeURIComponent(name)),
   saveBlueprint: (name, blueprint) =>

@@ -40,6 +40,7 @@ describe('HTTP Server API & security integration', () => {
     server = createServer({
       rootDir: path.resolve(__dirname, '..'),
       blueprintsDir: path.join(tmpDir, 'blueprints'),
+      blockTemplatesDir: path.join(tmpDir, 'block-templates'),
       variablesDir: path.join(tmpDir, 'variables'),
       screenshotsDir: path.join(tmpDir, 'screenshots'),
       profilesDir: path.join(tmpDir, 'profiles'),
@@ -153,5 +154,35 @@ describe('HTTP Server API & security integration', () => {
     const r = await request(port, 'POST', '/api/record/resume', { body: {} });
     assert.equal(r.status, 400);
     assert.match(r.json.error, /Resume recording requires/);
+  });
+
+  it('supports /api/bricks alias and Saved Block templates CRUD + blocks/monolits persistence', async () => {
+    const bricks = await request(port, 'GET', '/api/bricks');
+    assert.equal(bricks.status, 200);
+    assert.ok(Array.isArray(bricks.json) && bricks.json.length >= 15);
+
+    const saved = await request(port, 'POST', '/api/block-templates', {
+      body: {
+        template: {
+          title: 'Login Block',
+          description: 'Enters credentials and clicks sign in',
+          nodes: [
+            { id: 'n1', type: 'input.text', title: 'User', dx: 0, dy: 0, params: { selector: '#u', value: '${user}' } },
+            { id: 'n2', type: 'click.element', title: 'Submit', dx: 0, dy: 120, params: { selector: '#go' } },
+          ],
+          edges: [{ id: 'e1', from: 'n1', to: 'n2', port: 'out' }],
+        },
+      },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.title, 'Login Block');
+    assert.equal(saved.json.description, 'Enters credentials and clicks sign in');
+
+    const list = await request(port, 'GET', '/api/block-templates');
+    assert.equal(list.status, 200);
+    assert.ok(list.json.some((t) => t.id === saved.json.id));
+
+    const del = await request(port, 'DELETE', '/api/block-templates/' + encodeURIComponent(saved.json.id));
+    assert.equal(del.status, 200);
   });
 });

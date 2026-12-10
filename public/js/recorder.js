@@ -45,7 +45,7 @@ function targetSelectorHtml(selectedMode, idPrefix = 'rec-target') {
     '<label class="rec-target-opt' + (selectedMode === 'existing' ? ' active' : '') + '">' +
     '<input type="radio" name="' + idPrefix + '" value="existing"' + (selectedMode === 'existing' ? ' checked' : '') + '>' +
     '<span><b>Existing flow</b><small class="muted">' +
-    (hasExisting ? 'Append recorded steps to current flow (' + state.bp.nodes.length + ' blocks)' : 'Add recorded steps to current blueprint') +
+    (hasExisting ? 'Append recorded steps to current flow (' + state.bp.nodes.length + ' bricks)' : 'Add recorded steps to current blueprint') +
     '</small></span>' +
     '</label>' +
     '</div>'
@@ -391,8 +391,8 @@ async function finishRecording(importFlow) {
   if (added) {
     flashStatus(
       targetMode === 'new'
-        ? 'Created new flow with ' + added + ' recorded block(s) — browser kept open'
-        : 'Added ' + added + ' recorded block(s) — browser kept open for next recording'
+        ? 'Created new flow with ' + added + ' recorded brick(s) — browser kept open'
+        : 'Added ' + added + ' recorded brick(s) — browser kept open for next recording'
     );
   } else {
     flashStatus('Recording stopped (no new interactions) — browser kept open');

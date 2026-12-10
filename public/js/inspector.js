@@ -1,19 +1,32 @@
 /**
- * Right-hand inspector panels:
- *  - Block tab (with prominent Bypass toggle & connected bypass target info,
- *    parameters, execution controls, validation alerts, Duplicate/Delete)
- *  - Variables tab (${var} and ${env.VAR} secret management)
- *  - Steps tab (active path, bypassed blocks, bypassed-over chain, auto-arrange)
- *  - Settings tab (browser path, headless, keepOpen, timeout, continueOnError, teardown)
+ * Right-hand inspector panels for the 3-tier hierarchy:
+ *  - Brick / Block / Monolit / Connection selection tab
+ *  - Variables tab (saved in gitignored variables/<name>.vars.json)
+ *  - Steps tab (active path, bypassed bricks, auto-arrange)
+ *  - Settings tab
  */
-import { $, $$, catalog, state, esc, getNode, pushHistory, saveDraft, selectedNodeIds, flashStatus } from './state.js';
+import {
+  $, $$, catalog, state, esc, getNode, getBlock, getMonolit,
+  findBlockForNode, findMonolitForNode, getMonolitAllNodeIds,
+  pushHistory, saveDraft, selectedNodeIds, selectedBlockIds,
+  selectedMonolitId, flashStatus,
+} from './state.js';
 import { computeExecutionPlan, edgePort } from './graph.js';
 import { api } from './api.js';
-import { renderNodes, selectNode, scrollToNode, deleteNode, deleteNodes, deleteEdge, duplicateNode, duplicateNodes } from './canvas.js';
+import {
+  renderNodes, renderContainers, selectNode, selectBlock, selectMonolit,
+  scrollToNode, deleteNode, deleteNodes, deleteEdge, duplicateNode, duplicateNodes,
+  alignNodesHorizontalCenter, alignMonolitHorizontalCenter,
+  spaceNodesVerticalEvenly, spaceMonolitVerticalEvenly,
+  groupBricksIntoBlock, ungroupBlock, deleteBlock,
+  groupIntoMonolit, ungroupMonolit, deleteMonolit,
+  buildBlockTemplateFromBlock,
+} from './canvas.js';
 
 let inspectorHandlers = {
   onTestBlock: () => {},
   onRunFromBlock: () => {},
+  onTemplatesChanged: () => {},
 };
 
 export function setInspectorHandlers(handlers) {
@@ -123,10 +136,270 @@ function paramField(node, p) {
   return wrap;
 }
 
+function renderMonolitInspector(el, monolit) {
+  const sec = document.createElement('div');
+  sec.className = 'insp-section';
+
+  const heading = document.createElement('div');
+  heading.className = 'insp-title';
+  heading.innerHTML = '<span class="container-pill pill-monolit">MONOLIT</span> &nbsp;Flow Group';
+  sec.appendChild(heading);
+
+  const titleField = document.createElement('div');
+  titleField.className = 'field';
+  const tl = document.createElement('label');
+  tl.textContent = 'Monolit title';
+  const ti = document.createElement('input');
+  ti.type = 'text';
+  ti.value = monolit.title || '';
+  ti.placeholder = 'e.g. Order Print End-to-End Flow';
+  ti.addEventListener('input', () => {
+    monolit.title = ti.value;
+    renderContainers();
+    saveDraft();
+  });
+  ti.addEventListener('change', () => pushHistory());
+  titleField.append(tl, ti);
+  sec.appendChild(titleField);
+
+  const descField = document.createElement('div');
+  descField.className = 'field';
+  const dl = document.createElement('label');
+  dl.textContent = 'Flow description';
+  const di = document.createElement('textarea');
+  di.rows = 5;
+  di.value = monolit.description || '';
+  di.placeholder = 'Describe the overall flow, purpose, prerequisites, and expected result…';
+  di.addEventListener('input', () => {
+    monolit.description = di.value;
+    renderContainers();
+    saveDraft();
+  });
+  di.addEventListener('change', () => pushHistory());
+  descField.append(dl, di);
+  sec.appendChild(descField);
+
+  const actions = document.createElement('div');
+  actions.style.display = 'flex';
+  actions.style.flexDirection = 'column';
+  actions.style.gap = '8px';
+
+  const layoutRow = document.createElement('div');
+  layoutRow.className = 'block-run-actions';
+  const alignBtn = document.createElement('button');
+  alignBtn.className = 'small';
+  alignBtn.textContent = '⇔ Align centers';
+  alignBtn.title = 'Align horizontal centers of all blocks & bricks inside this Monolit';
+  alignBtn.addEventListener('click', () => {
+    alignMonolitHorizontalCenter(monolit, { spaceEvenly: false });
+    pushHistory();
+    renderNodes();
+    saveDraft();
+    flashStatus('Aligned horizontal centers in Monolit');
+  });
+
+  const spaceBtn = document.createElement('button');
+  spaceBtn.className = 'small';
+  spaceBtn.textContent = '↕ Space evenly';
+  spaceBtn.title = 'Space all blocks & bricks evenly vertically inside this Monolit';
+  spaceBtn.addEventListener('click', () => {
+    alignMonolitHorizontalCenter(monolit, { spaceEvenly: true });
+    pushHistory();
+    renderNodes();
+    saveDraft();
+    flashStatus('Aligned & spaced Monolit evenly vertically');
+  });
+  layoutRow.append(alignBtn, spaceBtn);
+
+  const ungroupBtn = document.createElement('button');
+  ungroupBtn.textContent = 'Ungroup Monolit (keep contents)';
+  ungroupBtn.addEventListener('click', () => ungroupMonolit(monolit.id));
+
+  const delBtn = document.createElement('button');
+  delBtn.className = 'danger';
+  delBtn.textContent = 'Delete Monolit & all contents';
+  delBtn.addEventListener('click', () => {
+    if (!confirm('Delete Monolit "' + (monolit.title || 'Monolit') + '" and all blocks/bricks inside it?')) return;
+    deleteMonolit(monolit.id, { deleteContents: true });
+  });
+
+  actions.append(layoutRow, ungroupBtn, delBtn);
+  sec.appendChild(actions);
+  el.appendChild(sec);
+
+  // Member overview
+  const memSec = document.createElement('div');
+  memSec.className = 'insp-section';
+  const mt = document.createElement('div');
+  mt.className = 'insp-title';
+  const allBricks = getMonolitAllNodeIds(monolit);
+  mt.textContent = 'Inside Monolit (' + (monolit.blockIds || []).length + ' blocks · ' + allBricks.length + ' bricks)';
+  memSec.appendChild(mt);
+
+  for (const bid of monolit.blockIds || []) {
+    const b = getBlock(bid);
+    if (!b) continue;
+    const row = document.createElement('button');
+    row.className = 'step-row';
+    row.innerHTML = '<span class="container-pill pill-block">BLK</span><span class="step-title"></span>';
+    row.querySelector('.step-title').textContent = b.title + ' (' + (b.nodeIds || []).length + ' bricks)';
+    row.addEventListener('click', () => selectBlock(b.id));
+    memSec.appendChild(row);
+  }
+  const inBlockIds = new Set();
+  for (const bid of monolit.blockIds || []) {
+    const b = getBlock(bid);
+    if (b) for (const nid of b.nodeIds || []) inBlockIds.add(nid);
+  }
+  for (const nid of monolit.nodeIds || []) {
+    if (inBlockIds.has(nid)) continue;
+    const n = getNode(nid);
+    if (!n) continue;
+    const meta = catalog[n.type] || { icon: '❓', label: n.type };
+    const row = document.createElement('button');
+    row.className = 'step-row';
+    row.innerHTML = '<span class="step-icon">' + meta.icon + '</span><span class="step-title"></span>';
+    row.querySelector('.step-title').textContent = n.title || meta.label;
+    row.addEventListener('click', () => { selectNode(n.id); scrollToNode(n.id); });
+    memSec.appendChild(row);
+  }
+  el.appendChild(memSec);
+}
+
+function renderBlockGroupInspector(el, block) {
+  const sec = document.createElement('div');
+  sec.className = 'insp-section';
+
+  const heading = document.createElement('div');
+  heading.className = 'insp-title';
+  heading.innerHTML = '<span class="container-pill pill-block">BLOCK</span> &nbsp;Grouped Bricks (' + (block.nodeIds || []).length + ')';
+  sec.appendChild(heading);
+
+  const titleField = document.createElement('div');
+  titleField.className = 'field';
+  const tl = document.createElement('label');
+  tl.textContent = 'Block title';
+  const ti = document.createElement('input');
+  ti.type = 'text';
+  ti.value = block.title || '';
+  ti.placeholder = 'e.g. Login sequence';
+  ti.addEventListener('input', () => {
+    block.title = ti.value;
+    renderContainers();
+    saveDraft();
+  });
+  ti.addEventListener('change', () => pushHistory());
+  titleField.append(tl, ti);
+  sec.appendChild(titleField);
+
+  const descField = document.createElement('div');
+  descField.className = 'field';
+  const dl = document.createElement('label');
+  dl.textContent = 'Description';
+  const di = document.createElement('textarea');
+  di.rows = 4;
+  di.value = block.description || '';
+  di.placeholder = 'Describe what this Block does…';
+  di.addEventListener('input', () => {
+    block.description = di.value;
+    renderContainers();
+    saveDraft();
+  });
+  di.addEventListener('change', () => pushHistory());
+  descField.append(dl, di);
+  sec.appendChild(descField);
+
+  const actions = document.createElement('div');
+  actions.style.display = 'flex';
+  actions.style.flexDirection = 'column';
+  actions.style.gap = '8px';
+
+  const saveTplBtn = document.createElement('button');
+  saveTplBtn.className = 'primary';
+  saveTplBtn.textContent = '⭐ Save Block to Palette';
+  saveTplBtn.title = 'Save this Block as a reusable template in the Saved Blocks palette section';
+  saveTplBtn.addEventListener('click', async () => {
+    const tpl = buildBlockTemplateFromBlock(block.id);
+    if (!tpl) return;
+    try {
+      const saved = await api.saveBlockTemplate(tpl);
+      state.blockTemplates = [saved].concat((state.blockTemplates || []).filter((t) => t.id !== saved.id));
+      inspectorHandlers.onTemplatesChanged();
+      flashStatus('Saved Block "' + saved.title + '" to Palette');
+    } catch (e) {
+      flashStatus('Could not save Block template: ' + e.message, true);
+    }
+  });
+
+  const layoutRow = document.createElement('div');
+  layoutRow.className = 'block-run-actions';
+  const alignBtn = document.createElement('button');
+  alignBtn.className = 'small';
+  alignBtn.textContent = '⇔ Align centers';
+  alignBtn.title = 'Align horizontal centers of all bricks in this Block';
+  alignBtn.addEventListener('click', () => {
+    alignNodesHorizontalCenter(block.nodeIds, { spaceEvenly: false });
+    pushHistory();
+    renderNodes();
+    saveDraft();
+    flashStatus('Aligned brick horizontal centers');
+  });
+
+  const spaceBtn = document.createElement('button');
+  spaceBtn.className = 'small';
+  spaceBtn.textContent = '↕ Space evenly';
+  spaceBtn.title = 'Align horizontal centers & space bricks evenly vertically';
+  spaceBtn.addEventListener('click', () => {
+    alignNodesHorizontalCenter(block.nodeIds, { spaceEvenly: true });
+    pushHistory();
+    renderNodes();
+    saveDraft();
+    flashStatus('Aligned & spaced bricks evenly vertically');
+  });
+  layoutRow.append(alignBtn, spaceBtn);
+
+  const ungroupBtn = document.createElement('button');
+  ungroupBtn.textContent = 'Ungroup Block (keep bricks)';
+  ungroupBtn.addEventListener('click', () => ungroupBlock(block.id));
+
+  const delBtn = document.createElement('button');
+  delBtn.className = 'danger';
+  delBtn.textContent = 'Delete Block & its bricks';
+  delBtn.addEventListener('click', () => {
+    if (!confirm('Delete Block "' + (block.title || 'Block') + '" and all ' + (block.nodeIds || []).length + ' bricks inside?')) return;
+    deleteBlock(block.id, { deleteBricks: true });
+  });
+
+  actions.append(saveTplBtn, layoutRow, ungroupBtn, delBtn);
+  sec.appendChild(actions);
+  el.appendChild(sec);
+
+  // Member bricks list
+  const memSec = document.createElement('div');
+  memSec.className = 'insp-section';
+  const mt = document.createElement('div');
+  mt.className = 'insp-title';
+  mt.textContent = 'Bricks in this Block';
+  memSec.appendChild(mt);
+  for (const nid of block.nodeIds || []) {
+    const n = getNode(nid);
+    if (!n) continue;
+    const meta = catalog[n.type] || { icon: '❓', label: n.type };
+    const row = document.createElement('button');
+    row.className = 'step-row';
+    row.innerHTML = '<span class="step-icon">' + meta.icon + '</span><span class="step-title"></span>';
+    row.querySelector('.step-title').textContent = n.title || meta.label;
+    row.addEventListener('click', () => { selectNode(n.id); scrollToNode(n.id); });
+    memSec.appendChild(row);
+  }
+  el.appendChild(memSec);
+}
+
 export function renderBlockTab() {
   const el = $('#tab-block');
   el.innerHTML = '';
 
+  // 1. Selected connection edge
   if (state.sel.edgeId) {
     const e = state.bp.edges.find((x) => x.id === state.sel.edgeId);
     if (!e) {
@@ -152,24 +425,115 @@ export function renderBlockTab() {
     return;
   }
 
-  const selIds = selectedNodeIds();
-  if (selIds.length > 1) {
-    const nodes = selIds.map(getNode).filter(Boolean);
+  // 2. Selected Monolit
+  const monolitId = selectedMonolitId();
+  if (monolitId) {
+    const m = getMonolit(monolitId);
+    if (m) {
+      renderMonolitInspector(el, m);
+      return;
+    }
+  }
+
+  const selNodeIds = selectedNodeIds();
+  const selBlockIds = selectedBlockIds();
+
+  // 3. Single selected Block (no additional bricks selected)
+  if (selBlockIds.length === 1 && selNodeIds.length === 0) {
+    const b = getBlock(selBlockIds[0]);
+    if (b) {
+      renderBlockGroupInspector(el, b);
+      return;
+    }
+  }
+
+  // 4. Multi-selection (multiple bricks, multiple blocks, or mixed bricks + blocks)
+  const totalSelected = selNodeIds.length + selBlockIds.length;
+  if (totalSelected > 1) {
+    const nodes = selNodeIds.map(getNode).filter(Boolean);
+    const blocks = selBlockIds.map(getBlock).filter(Boolean);
     const sec = document.createElement('div');
     sec.className = 'insp-section';
     const t = document.createElement('div');
     t.className = 'insp-title';
-    t.textContent = nodes.length + ' blocks selected';
+    const parts = [];
+    if (blocks.length) parts.push(blocks.length + ' block' + (blocks.length === 1 ? '' : 's'));
+    if (nodes.length) parts.push(nodes.length + ' brick' + (nodes.length === 1 ? '' : 's'));
+    t.textContent = parts.join(' + ') + ' selected';
     sec.appendChild(t);
 
     const hint = document.createElement('div');
     hint.className = 'muted small';
     hint.style.marginBottom = '10px';
-    hint.textContent = 'Drag any selected block on the canvas to move the whole group together, or apply bulk actions below.';
+    hint.textContent = 'Group selected bricks into a reusable Block, or combine bricks & blocks into a Monolit (auto-aligns horizontal centers).';
     sec.appendChild(hint);
+
+    const groupActions = document.createElement('div');
+    groupActions.style.display = 'flex';
+    groupActions.style.flexDirection = 'column';
+    groupActions.style.gap = '8px';
+    groupActions.style.marginBottom = '12px';
+
+    if (nodes.length >= 2 && blocks.length === 0) {
+      const mkBlockBtn = document.createElement('button');
+      mkBlockBtn.className = 'primary';
+      mkBlockBtn.textContent = '🧱 Group into Block (Ctrl+G)';
+      mkBlockBtn.title = 'Group selected bricks into a Block and align their horizontal centers';
+      mkBlockBtn.addEventListener('click', () => {
+        const blk = groupBricksIntoBlock(selNodeIds);
+        if (blk) flashStatus('Grouped ' + nodes.length + ' bricks into "' + blk.title + '" (centers aligned)');
+      });
+      groupActions.appendChild(mkBlockBtn);
+    }
+
+    const mkMonolitBtn = document.createElement('button');
+    mkMonolitBtn.className = 'monolit-btn';
+    mkMonolitBtn.textContent = '🏛 Group into Monolit';
+    mkMonolitBtn.title = 'Group selected bricks and/or blocks into a Monolit and align all horizontal centers';
+    mkMonolitBtn.addEventListener('click', () => {
+      const m = groupIntoMonolit({ nodeIds: selNodeIds, blockIds: selBlockIds });
+      if (m) flashStatus('Grouped into Monolit "' + m.title + '" (centers aligned)');
+    });
+    groupActions.appendChild(mkMonolitBtn);
+
+    if (nodes.length >= 2) {
+      const layoutRow = document.createElement('div');
+      layoutRow.className = 'block-run-actions';
+      const alignBtn = document.createElement('button');
+      alignBtn.className = 'small';
+      alignBtn.textContent = '⇔ Align centers';
+      alignBtn.addEventListener('click', () => {
+        alignNodesHorizontalCenter(selNodeIds, { spaceEvenly: false });
+        pushHistory();
+        renderNodes();
+        saveDraft();
+        flashStatus('Aligned horizontal centers');
+      });
+      const spaceBtn = document.createElement('button');
+      spaceBtn.className = 'small';
+      spaceBtn.textContent = '↕ Space evenly';
+      spaceBtn.addEventListener('click', () => {
+        spaceNodesVerticalEvenly(selNodeIds);
+        pushHistory();
+        renderNodes();
+        saveDraft();
+        flashStatus('Spaced bricks evenly vertically');
+      });
+      layoutRow.append(alignBtn, spaceBtn);
+      groupActions.appendChild(layoutRow);
+    }
+    sec.appendChild(groupActions);
 
     const list = document.createElement('div');
     list.style.marginBottom = '12px';
+    for (const b of blocks) {
+      const row = document.createElement('button');
+      row.className = 'step-row';
+      row.innerHTML = '<span class="container-pill pill-block">BLK</span><span class="step-title"></span>';
+      row.querySelector('.step-title').textContent = b.title + ' (' + (b.nodeIds || []).length + ' bricks)';
+      row.addEventListener('click', () => selectBlock(b.id));
+      list.appendChild(row);
+    }
     for (const n of nodes) {
       const meta = catalog[n.type] || { icon: '❓', label: n.type };
       const row = document.createElement('button');
@@ -181,49 +545,53 @@ export function renderBlockTab() {
     }
     sec.appendChild(list);
 
-    const allBypassed = nodes.every((n) => Boolean(n.params && n.params.bypass));
-    const actions = document.createElement('div');
-    actions.style.display = 'flex';
-    actions.style.flexDirection = 'column';
-    actions.style.gap = '8px';
+    if (nodes.length) {
+      const allBypassed = nodes.every((n) => Boolean(n.params && n.params.bypass));
+      const actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.flexDirection = 'column';
+      actions.style.gap = '8px';
 
-    const bypBtn = document.createElement('button');
-    bypBtn.textContent = allBypassed ? '⤼ Disable Bypass on selected' : '⤼ Enable Bypass on selected';
-    bypBtn.addEventListener('click', () => {
-      for (const n of nodes) n.params.bypass = !allBypassed;
-      pushHistory();
-      renderNodes();
-      renderBlockTab();
-      renderStepsTab();
-      saveDraft();
-    });
+      const bypBtn = document.createElement('button');
+      bypBtn.textContent = allBypassed ? '⤼ Disable Bypass on selected' : '⤼ Enable Bypass on selected';
+      bypBtn.addEventListener('click', () => {
+        for (const n of nodes) n.params.bypass = !allBypassed;
+        pushHistory();
+        renderNodes();
+        renderBlockTab();
+        renderStepsTab();
+        saveDraft();
+      });
 
-    const dupBtn = document.createElement('button');
-    dupBtn.textContent = 'Duplicate ' + nodes.length + ' blocks (Ctrl+D)';
-    dupBtn.addEventListener('click', () => duplicateNodes(selIds));
+      const dupBtn = document.createElement('button');
+      dupBtn.textContent = 'Duplicate ' + nodes.length + ' bricks (Ctrl+D)';
+      dupBtn.addEventListener('click', () => duplicateNodes(selNodeIds));
 
-    const delBtn = document.createElement('button');
-    delBtn.className = 'danger';
-    delBtn.textContent = 'Delete ' + nodes.length + ' blocks (Del)';
-    delBtn.addEventListener('click', () => deleteNodes(selIds));
+      const delBtn = document.createElement('button');
+      delBtn.className = 'danger';
+      delBtn.textContent = 'Delete ' + nodes.length + ' bricks (Del)';
+      delBtn.addEventListener('click', () => deleteNodes(selNodeIds));
 
-    actions.append(bypBtn, dupBtn, delBtn);
-    sec.appendChild(actions);
+      actions.append(bypBtn, dupBtn, delBtn);
+      sec.appendChild(actions);
+    }
     el.appendChild(sec);
     return;
   }
 
-  const n = getNode(selIds[0]);
+  // 5. Single selected Brick
+  const n = getNode(selNodeIds[0]);
   if (!n) {
-    el.innerHTML = '<div class="hint">Select a block or drag on the empty grid to multi-select blocks.<br><br>' +
-      'Click any <b>connection line</b> to select and delete it (click its <b>✕</b> badge or press <b>Delete</b>).<br><br>' +
-      'Enable <b>Bypass</b> on any block to skip it and activate its right-side <b>⤼ Bypass pointer</b> to jump past intermediate blocks.</div>';
+    el.innerHTML = '<div class="hint">Select a <b>brick</b>, <b>Block</b>, or <b>Monolit</b> — or drag on the empty grid to multi-select bricks.<br><br>' +
+      '<b>Hierarchy:</b><br>' +
+      '• <b>Bricks</b> = individual test actions<br>' +
+      '• <b>Blocks</b> = grouped bricks (savable to Palette)<br>' +
+      '• <b>Monolits</b> = grouped bricks &amp; blocks describing a flow</div>';
     return;
   }
 
   const meta = catalog[n.type] || { params: [], label: n.type };
 
-  // Inline validation alert for this block
   const issues = state.validation && state.validation.nodeIssues && state.validation.nodeIssues.get(n.id);
   if (issues && (issues.errors.length || issues.warnings.length)) {
     const box = document.createElement('div');
@@ -241,12 +609,34 @@ export function renderBlockTab() {
     el.appendChild(box);
   }
 
-  // Block identity section
+  // Parent Block / Monolit breadcrumbs
+  const parentBlock = findBlockForNode(n.id);
+  const parentMonolit = findMonolitForNode(n.id);
+  if (parentBlock || parentMonolit) {
+    const crumbs = document.createElement('div');
+    crumbs.className = 'parent-crumbs';
+    if (parentBlock) {
+      const btn = document.createElement('button');
+      btn.className = 'small';
+      btn.innerHTML = '<span class="container-pill pill-block">BLOCK</span> ' + esc(parentBlock.title);
+      btn.addEventListener('click', () => selectBlock(parentBlock.id));
+      crumbs.appendChild(btn);
+    }
+    if (parentMonolit) {
+      const btn = document.createElement('button');
+      btn.className = 'small';
+      btn.innerHTML = '<span class="container-pill pill-monolit">MONOLIT</span> ' + esc(parentMonolit.title);
+      btn.addEventListener('click', () => selectMonolit(parentMonolit.id));
+      crumbs.appendChild(btn);
+    }
+    el.appendChild(crumbs);
+  }
+
   const sec = document.createElement('div');
   sec.className = 'insp-section';
   const title0 = document.createElement('div');
   title0.className = 'insp-title';
-  title0.textContent = 'Block';
+  title0.textContent = 'Brick';
   sec.appendChild(title0);
 
   const titleField = document.createElement('div');
@@ -273,23 +663,23 @@ export function renderBlockTab() {
 
   const runActions = document.createElement('div');
   runActions.className = 'block-run-actions';
-  const testBlockBtn = document.createElement('button');
-  testBlockBtn.className = 'primary small';
-  testBlockBtn.textContent = '🧪 Test block';
-  testBlockBtn.title = 'Execute only this block in the browser (reuses open browser if active)';
-  testBlockBtn.addEventListener('click', () => inspectorHandlers.onTestBlock(n.id));
+  const testBrickBtn = document.createElement('button');
+  testBrickBtn.className = 'primary small';
+  testBrickBtn.textContent = '🧪 Test brick';
+  testBrickBtn.title = 'Execute only this brick in the browser (reuses open browser if active)';
+  testBrickBtn.addEventListener('click', () => inspectorHandlers.onTestBlock(n.id));
 
   const runFromBtn = document.createElement('button');
   runFromBtn.className = 'run small';
   runFromBtn.textContent = '▶ Run from here';
-  runFromBtn.title = 'Run the flow starting from this block through the rest of the chain';
+  runFromBtn.title = 'Run the flow starting from this brick through the rest of the chain';
   runFromBtn.addEventListener('click', () => inspectorHandlers.onRunFromBlock(n.id));
 
-  runActions.append(testBlockBtn, runFromBtn);
+  runActions.append(testBrickBtn, runFromBtn);
   sec.appendChild(runActions);
   el.appendChild(sec);
 
-  // Prominent Bypass Control card
+  // Bypass Control card
   const bypassCard = document.createElement('div');
   const isBypassed = Boolean(n.params && n.params.bypass);
   bypassCard.className = 'bypass-card' + (isBypassed ? ' active' : '');
@@ -308,7 +698,7 @@ export function renderBlockTab() {
     saveDraft();
   });
   const bypassLabel = document.createElement('span');
-  bypassLabel.innerHTML = '<b>⤼ Bypass block</b>';
+  bypassLabel.innerHTML = '<b>⤼ Bypass brick</b>';
   bypassTop.append(bypassCb, bypassLabel);
   bypassCard.appendChild(bypassTop);
 
@@ -318,7 +708,7 @@ export function renderBlockTab() {
   if (isBypassed) {
     if (bypassEdge) {
       const tgt = getNode(bypassEdge.to);
-      bypassHelp.innerHTML = 'Active: jumps directly to <b>' + esc(tgt ? tgt.title : bypassEdge.to) + '</b> (skipping intermediate blocks).';
+      bypassHelp.innerHTML = 'Active: jumps directly to <b>' + esc(tgt ? tgt.title : bypassEdge.to) + '</b> (skipping intermediate bricks).';
       const unlink = document.createElement('button');
       unlink.className = 'small';
       unlink.style.marginTop = '6px';
@@ -326,18 +716,17 @@ export function renderBlockTab() {
       unlink.addEventListener('click', () => deleteEdge(bypassEdge.id));
       bypassCard.append(bypassHelp, unlink);
     } else {
-      bypassHelp.textContent = 'Bypass pointer (⤼) is active on the right edge of this block — drag it to any later block to skip part of the chain, or leave unwired to skip only this block.';
+      bypassHelp.textContent = 'Bypass pointer (⤼) is active on the right edge of this brick — drag it to any later brick to skip part of the chain.';
       bypassCard.appendChild(bypassHelp);
     }
   } else {
     bypassHelp.textContent = bypassEdge
       ? 'Bypass is off (saved bypass wire is paused). Toggle on to re-activate.'
-      : 'Enable to skip this block and activate its right-side Bypass output pointer.';
+      : 'Enable to skip this brick and activate its right-side Bypass output pointer.';
     bypassCard.appendChild(bypassHelp);
   }
   el.appendChild(bypassCard);
 
-  // Main parameters
   const mainParams = (meta.params || []).filter((p) => p.section !== 'flow');
   if (mainParams.length) {
     const psec = document.createElement('div');
@@ -350,7 +739,6 @@ export function renderBlockTab() {
     el.appendChild(psec);
   }
 
-  // Flow / Execution parameters (retries, delayMs)
   const flowParams = (meta.params || []).filter((p) => p.section === 'flow' && p.key !== 'bypass');
   if (flowParams.length) {
     const fsec = document.createElement('div');
@@ -371,7 +759,7 @@ export function renderBlockTab() {
   dup.addEventListener('click', () => duplicateNode(n.id));
   const del = document.createElement('button');
   del.className = 'danger';
-  del.textContent = 'Delete block';
+  del.textContent = 'Delete brick';
   del.addEventListener('click', () => deleteNode(n.id));
   btnRow.append(dup, del);
   el.appendChild(btnRow);
@@ -503,7 +891,7 @@ export function renderStepsTab() {
   const el = $('#tab-steps');
   el.innerHTML = '';
   if (!state.bp.nodes.length) {
-    el.innerHTML = '<div class="hint">Add blocks to see the execution order here.</div>';
+    el.innerHTML = '<div class="hint">Add bricks to see the execution order here.</div>';
     return;
   }
   const { steps, bypassedOver, unconnected } = computeExecutionPlan(state.bp);
@@ -541,7 +929,7 @@ export function renderStepsTab() {
   head.appendChild(list);
 
   const arrange = document.createElement('button');
-  arrange.textContent = '⇊ Auto-arrange blocks';
+  arrange.textContent = '⇊ Auto-arrange bricks';
   arrange.style.marginTop = '8px';
   arrange.addEventListener('click', autoArrange);
   head.appendChild(arrange);
@@ -558,7 +946,7 @@ function stepRow(num, n, extraClass = '', portFromPrev = null) {
     '<span class="step-icon">' + meta.icon + '</span>' +
     '<span class="step-title"></span>' + tag;
   row.querySelector('.step-title').textContent = n.title || meta.label;
-  row.title = 'Select this block';
+  row.title = 'Select this brick';
   row.addEventListener('click', () => {
     selectNode(n.id);
     scrollToNode(n.id);
@@ -568,20 +956,20 @@ function stepRow(num, n, extraClass = '', portFromPrev = null) {
 
 export function autoArrange() {
   const { steps, bypassedOver, unconnected } = computeExecutionPlan(state.bp);
-  let y = 60;
+  let y = 80;
   for (const s of steps) {
-    s.node.x = 80;
+    s.node.x = 120;
     s.node.y = y;
     y += 170;
   }
-  let by = 60;
+  let by = 80;
   for (const n of bypassedOver) {
-    n.x = 390;
+    n.x = 440;
     n.y = by;
     by += 170;
   }
   for (const n of unconnected) {
-    n.x = 80;
+    n.x = 120;
     n.y = y;
     y += 170;
   }
@@ -639,7 +1027,7 @@ export function renderSettingsTab() {
   keepOpen.type = 'checkbox';
   keepOpen.checked = !!s.keepOpen;
   mk('Keep browser open after run', keepOpen, (i) => { s.keepOpen = i.checked; saveDraft(); },
-    'Keep the browser window open after completion for manual inspection.');
+    'Keep the browser window open after completion for inspection or resuming recording.');
 
   const timeout = document.createElement('input');
   timeout.type = 'number';
@@ -647,13 +1035,13 @@ export function renderSettingsTab() {
   timeout.min = 1000;
   timeout.step = 1000;
   mk('Step timeout (ms)', timeout, (i) => { s.stepTimeoutMs = Number(i.value) || 20000; saveDraft(); },
-    'Default auto-wait & step budget for blocks whose own Timeout is 0.');
+    'Default auto-wait & step budget for bricks whose own Timeout is 0.');
 
   const cont = document.createElement('input');
   cont.type = 'checkbox';
   cont.checked = !!s.continueOnError;
   mk('Continue on error', cont, (i) => { s.continueOnError = i.checked; saveDraft(); },
-    'Keep executing remaining blocks after a failure.');
+    'Keep executing remaining bricks after a failure.');
 
   const teardown = document.createElement('input');
   teardown.type = 'text';

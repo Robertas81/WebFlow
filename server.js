@@ -23,6 +23,11 @@ const {
   writeVariablesFile,
   deleteVariablesFile,
 } = require('./lib/vars-store');
+const {
+  listBlockTemplates,
+  saveBlockTemplate,
+  deleteBlockTemplate,
+} = require('./lib/block-templates');
 const recorder = require('./lib/recorder');
 
 const MIME = {
@@ -155,13 +160,14 @@ function createServer(opts = {}) {
   const ROOT = opts.rootDir || __dirname;
   const PUBLIC_DIR = opts.publicDir || path.join(ROOT, 'public');
   const BLUEPRINTS_DIR = opts.blueprintsDir || path.join(ROOT, 'blueprints');
+  const BLOCK_TEMPLATES_DIR = opts.blockTemplatesDir || path.join(ROOT, 'block-templates');
   const VARIABLES_DIR = opts.variablesDir || path.join(ROOT, 'variables');
   const SCREENSHOTS_DIR = opts.screenshotsDir || path.join(ROOT, 'screenshots');
   const PROFILES_DIR = opts.profilesDir || path.join(ROOT, '.chrome-profiles');
   const RUNS_DIR = opts.runsDir || path.join(ROOT, 'runs');
   const HOST = opts.host || process.env.HOST || '127.0.0.1';
 
-  for (const d of [BLUEPRINTS_DIR, VARIABLES_DIR, SCREENSHOTS_DIR, PROFILES_DIR, RUNS_DIR]) {
+  for (const d of [BLUEPRINTS_DIR, BLOCK_TEMPLATES_DIR, VARIABLES_DIR, SCREENSHOTS_DIR, PROFILES_DIR, RUNS_DIR]) {
     try { fs.mkdirSync(d, { recursive: true }); } catch { /* ignore */ }
   }
 
@@ -299,8 +305,33 @@ function createServer(opts = {}) {
       });
     }
 
-    if (p === '/api/blocks' && req.method === 'GET') {
+    if ((p === '/api/blocks' || p === '/api/bricks') && req.method === 'GET') {
       return sendJSON(res, 200, blockCatalog());
+    }
+
+    // Saved Block templates (reusable grouped bricks in the palette)
+    if (p === '/api/block-templates' && req.method === 'GET') {
+      return sendJSON(res, 200, await listBlockTemplates(BLOCK_TEMPLATES_DIR));
+    }
+
+    if (p === '/api/block-templates' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch { return sendError(res, 400, 'Invalid JSON body'); }
+      try {
+        const saved = await saveBlockTemplate(BLOCK_TEMPLATES_DIR, body.template || body);
+        return sendJSON(res, 200, saved);
+      } catch (e) {
+        return sendError(res, 400, e.message);
+      }
+    }
+
+    let tplMatch = p.match(/^\/api\/block-templates\/([^/]+)$/);
+    if (tplMatch && req.method === 'DELETE') {
+      let decoded;
+      try { decoded = decodeURIComponent(tplMatch[1]); } catch { return sendError(res, 400, 'Invalid template ID'); }
+      const ok = await deleteBlockTemplate(BLOCK_TEMPLATES_DIR, decoded);
+      if (!ok) return sendError(res, 404, 'Block template not found');
+      return sendJSON(res, 200, { ok: true });
     }
 
     if (p === '/api/printers' && req.method === 'GET') {

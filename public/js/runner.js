@@ -176,8 +176,8 @@ export async function startRun({ startNodeId = null, singleNodeId = null } = {})
 
   state.runId = runId;
   const startMsg = singleNodeId
-    ? 'Testing single block (run ' + runId + ')…'
-    : (startNodeId ? 'Run ' + runId + ' started from selected block…' : 'Run ' + runId + ' started — launching browser…');
+    ? 'Testing single brick (run ' + runId + ')…'
+    : (startNodeId ? 'Run ' + runId + ' started from selected brick…' : 'Run ' + runId + ' started — launching browser…');
   appendLine('lg-info', startMsg);
 
   // Prefer Server-Sent Events for real-time zero-polling updates
@@ -265,7 +265,7 @@ export async function stopRun() {
   if (!state.runId) return;
   try {
     await api.stopRun(state.runId);
-    appendLine('lg-warn', 'Stop requested — aborting current block immediately…');
+    appendLine('lg-warn', 'Stop requested — aborting current brick immediately…');
   } catch { /* ignore */ }
 }
 

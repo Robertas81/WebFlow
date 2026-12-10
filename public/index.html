@@ -27,7 +27,7 @@
       <button id="btn-settings" title="Run settings">⚙ Settings</button>
       <span class="sep"></span>
       <button id="btn-run" class="run" title="Run full blueprint (Ctrl+Enter)">▶ Run</button>
-      <button id="btn-run-from" class="run-from" disabled title="Run flow starting from the selected block">▶ From selected</button>
+      <button id="btn-run-from" class="run-from" disabled title="Run flow starting from the selected brick">▶ From selected</button>
       <button id="btn-stop" class="stop" disabled title="Stop the running blueprint immediately">■ Stop</button>
       <span id="run-status" class="run-status"></span>
     </div>
@@ -35,7 +35,7 @@
 
   <main>
     <aside id="palette">
-      <div class="panel-title">Block palette <span class="muted small">drag or click</span></div>
+      <div class="panel-title">Brick palette <span class="muted small">drag or click</span></div>
       <div id="palette-list"></div>
     </aside>
 
@@ -44,10 +44,12 @@
         <button id="btn-zoom-out" title="Zoom out">−</button>
         <button id="btn-zoom-reset" title="Reset zoom"><span id="zoom-level">100%</span></button>
         <button id="btn-zoom-in" title="Zoom in">+</button>
-        <button id="btn-zoom-fit" title="Fit all blocks to view">Fit</button>
+        <button id="btn-zoom-fit" title="Fit all bricks to view">Fit</button>
       </div>
       <section id="canvas-wrap">
         <div id="canvas">
+          <div id="monolits"></div>
+          <div id="blocks"></div>
           <svg id="edges" width="3600" height="2600">
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -72,7 +74,7 @@
         <div id="canvas-hint" class="hidden">
           <div class="hint-box">
             🧩 Your blueprint is empty<br>
-            <span class="muted">Click blocks in the palette to add them, then drag from a block's bottom handle to connect. Enable <b>Bypass</b> on any block to activate its <b>⤼ Bypass pointer</b> and skip parts of a chain.</span>
+            <span class="muted">Drag or click <b>bricks</b> from the palette to build your flow. Multi-select bricks to group them into reusable <b>Blocks</b>, and group bricks &amp; blocks into a <b>Monolit</b>.</span>
           </div>
         </div>
       </section>
@@ -80,7 +82,7 @@
 
     <aside id="inspector">
       <div class="tabs">
-        <button data-tab="block" class="active">Block</button>
+        <button data-tab="block" class="active">Brick</button>
         <button data-tab="vars">Variables</button>
         <button data-tab="steps">Steps</button>
         <button data-tab="settings">Settings</button>

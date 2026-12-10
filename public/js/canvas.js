@@ -1,14 +1,26 @@
 /**
- * Visual flow canvas: node rendering, marquee multi-selection & multi-node drag,
- * port-aware handles (in, out, bypass, true/false branches, error), interactive
- * selectable/deletable Bezier edges with inline delete button, zoom & pan,
- * and auto-expanding canvas bounds.
+ * Visual flow canvas supporting the 3-tier hierarchy:
+ *   - Bricks (atomic action nodes)
+ *   - Blocks (grouped bricks with description, auto horizontal-center alignment, savable as palette templates)
+ *   - Monolits (flow-level groups of bricks & blocks with flow description & shared horizontal-center alignment)
+ *
+ * Includes marquee multi-selection, group dragging, selectable/deletable Bezier
+ * connections with inline ✕ button, drag-and-drop for both Bricks and Saved Blocks,
+ * zoom & pan, and auto-expanding canvas bounds.
  */
 import {
-  $, $$, catalog, state, uid, getNode, slug, pushHistory, saveDraft,
-  selectedNodeIds, isNodeSelected, setSelectedNodes, setSelectedEdge, clearSelection,
+  $, $$, catalog, state, uid, getNode, getBlock, getMonolit,
+  findBlockForNode, getMonolitAllNodeIds, slug, pushHistory, saveDraft,
+  pruneContainers, selectedNodeIds, selectedBlockIds, selectedMonolitId,
+  isNodeSelected, isBlockSelected, setSelectedNodes, setSelectedBlocks,
+  setSelection, setSelectedMonolit, setSelectedEdge, clearSelection,
 } from './state.js';
 import { validateLocal, computeExecutionPlan, edgePort } from './graph.js';
+
+const BRICK_WIDTH = 242;
+const BRICK_VERTICAL_GAP = 42;
+const MONOLIT_UNIT_GAP = 44;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 let callbacks = {
   onSelectChange: () => {},
@@ -40,10 +52,10 @@ export function addNodeOfType(type, pos = null) {
   } else {
     const cx = (wrapEl.scrollLeft + wrapEl.clientWidth / 2) / z;
     const cy = (wrapEl.scrollTop + wrapEl.clientHeight / 2) / z;
-    x = cx - 121 + (Math.random() * 44 - 22);
+    x = cx - BRICK_WIDTH / 2 + (Math.random() * 44 - 22);
     y = cy - 60 + (Math.random() * 44 - 22);
   }
-  const n = makeNode(type, Math.max(0, x), Math.max(0, y));
+  const n = makeNode(type, Math.max(20, x), Math.max(20, y));
   state.bp.nodes.push(n);
   setSelectedNodes([n.id]);
   pushHistory();
@@ -54,7 +66,384 @@ export function addNodeOfType(type, pos = null) {
   return n;
 }
 
-let clipboard = null; // { nodes: [], edges: [] }
+/* ------------------------------------------- Horizontal Center Alignment */
+function measureBrickSize(nodeId) {
+  const el = $('.node[data-id="' + nodeId + '"]');
+  return {
+    w: (el && el.offsetWidth) || BRICK_WIDTH,
+    h: (el && el.offsetHeight) || 96,
+  };
+}
+
+/**
+ * Align a set of bricks so all share the same horizontal center axis,
+ * and optionally space them evenly vertically (uniform gap between bricks).
+ */
+export function alignNodesHorizontalCenter(nodeIds, { minCenterX = 160, spaceEvenly = false } = {}) {
+  const nodes = (nodeIds || []).map(getNode).filter(Boolean);
+  if (!nodes.length) return null;
+  let sumCx = 0;
+  for (const n of nodes) {
+    const { w } = measureBrickSize(n.id);
+    sumCx += n.x + w / 2;
+  }
+  const targetCenterX = Math.max(minCenterX, Math.round(sumCx / nodes.length));
+
+  nodes.sort((a, b) => a.y - b.y);
+  for (const n of nodes) {
+    const { w } = measureBrickSize(n.id);
+    n.x = Math.max(24, Math.round(targetCenterX - w / 2));
+  }
+  if (spaceEvenly) {
+    spaceNodesVerticalEvenly(nodes.map((n) => n.id));
+  }
+  return targetCenterX;
+}
+
+/**
+ * Space a set of bricks evenly vertically in top-to-bottom order with a uniform
+ * gap (`BRICK_VERTICAL_GAP`) between consecutive bricks.
+ */
+export function spaceNodesVerticalEvenly(nodeIds, { gap = BRICK_VERTICAL_GAP, minTopY = 72 } = {}) {
+  const nodes = (nodeIds || []).map(getNode).filter(Boolean);
+  if (nodes.length < 2) return;
+  nodes.sort((a, b) => a.y - b.y);
+  let cursorY = Math.max(minTopY, Math.round(nodes[0].y));
+  for (const n of nodes) {
+    n.y = Math.round(cursorY);
+    const { h } = measureBrickSize(n.id);
+    cursorY += h + gap;
+  }
+}
+
+/**
+ * Space all bricks inside every nested Block evenly vertically, and space all
+ * top-level units (Blocks and standalone Bricks) inside a Monolit evenly vertically.
+ */
+export function spaceMonolitVerticalEvenly(monolit, { brickGap = BRICK_VERTICAL_GAP, unitGap = MONOLIT_UNIT_GAP, minTopY = 96 } = {}) {
+  if (!monolit) return;
+  const units = [];
+  const inBlockNodeIds = new Set();
+
+  for (const bid of monolit.blockIds || []) {
+    const b = getBlock(bid);
+    if (!b || !b.nodeIds.length) continue;
+    const bNodes = b.nodeIds.map(getNode).filter(Boolean).sort((a, c) => a.y - c.y);
+    if (!bNodes.length) continue;
+    for (const bn of bNodes) inBlockNodeIds.add(bn.id);
+
+    // Space bricks evenly inside each nested Block
+    let innerY = Math.round(bNodes[0].y);
+    for (const bn of bNodes) {
+      bn.y = innerY;
+      innerY += measureBrickSize(bn.id).h + brickGap;
+    }
+    const headerH = b.description && b.description.trim() ? 66 : 48;
+    const padBottom = 20;
+    const firstTop = bNodes[0].y;
+    const last = bNodes[bNodes.length - 1];
+    const lastBottom = last.y + measureBrickSize(last.id).h;
+    const visualTop = firstTop - headerH;
+    const visualHeight = (lastBottom - firstTop) + headerH + padBottom;
+    units.push({ kind: 'block', visualTop, visualHeight, nodes: bNodes });
+  }
+
+  for (const nid of monolit.nodeIds || []) {
+    if (inBlockNodeIds.has(nid)) continue;
+    const n = getNode(nid);
+    if (!n) continue;
+    const { h } = measureBrickSize(n.id);
+    units.push({ kind: 'brick', visualTop: n.y, visualHeight: h, nodes: [n] });
+  }
+
+  if (!units.length) return;
+  units.sort((a, b) => a.visualTop - b.visualTop);
+
+  let cursorTop = Math.max(minTopY, Math.round(units[0].visualTop));
+  for (const u of units) {
+    const deltaY = Math.round(cursorTop - u.visualTop);
+    if (deltaY !== 0) {
+      for (const n of u.nodes) n.y += deltaY;
+    }
+    cursorTop += u.visualHeight + unitGap;
+  }
+}
+
+/**
+ * Align all bricks and nested blocks inside a Monolit to a single shared
+ * horizontal center axis, and space all internal bricks & top-level units
+ * evenly vertically.
+ */
+export function alignMonolitHorizontalCenter(monolit, { spaceEvenly = true } = {}) {
+  if (!monolit) return null;
+  const allIds = getMonolitAllNodeIds(monolit);
+  const allNodes = allIds.map(getNode).filter(Boolean);
+  if (!allNodes.length) return null;
+
+  let sumCx = 0;
+  for (const n of allNodes) {
+    const { w } = measureBrickSize(n.id);
+    sumCx += n.x + w / 2;
+  }
+  const targetCenterX = Math.max(200, Math.round(sumCx / allNodes.length));
+
+  for (const n of allNodes) {
+    const { w } = measureBrickSize(n.id);
+    n.x = Math.max(48, Math.round(targetCenterX - w / 2));
+  }
+
+  if (spaceEvenly) {
+    spaceMonolitVerticalEvenly(monolit);
+  }
+  return targetCenterX;
+}
+
+/* ------------------------------------------- Grouping: Blocks & Monolits */
+export function groupBricksIntoBlock(nodeIds, { title = '', description = '' } = {}) {
+  const uniq = Array.from(new Set((nodeIds || []).filter((id) => Boolean(getNode(id)))));
+  if (uniq.length < 2) return null;
+
+  // Remove these bricks from any existing block so each brick belongs to at most 1 block
+  const idSet = new Set(uniq);
+  for (const b of state.bp.blocks || []) {
+    b.nodeIds = (b.nodeIds || []).filter((id) => !idSet.has(id));
+  }
+  pruneContainers();
+
+  // Align horizontal centers AND space evenly vertically
+  alignNodesHorizontalCenter(uniq, { minCenterX: 165, spaceEvenly: true });
+
+  const block = {
+    id: uid('blk'),
+    title: title || ('Block ' + ((state.bp.blocks || []).length + 1)),
+    description: description || '',
+    nodeIds: uniq,
+  };
+  state.bp.blocks.push(block);
+  setSelectedBlocks([block.id]);
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(true);
+  saveDraft();
+  return block;
+}
+
+export function ungroupBlock(blockId) {
+  const b = getBlock(blockId);
+  if (!b) return;
+  const memberNodes = (b.nodeIds || []).slice();
+  state.bp.blocks = (state.bp.blocks || []).filter((x) => x.id !== blockId);
+  for (const m of state.bp.monolits || []) {
+    if ((m.blockIds || []).includes(blockId)) {
+      m.blockIds = m.blockIds.filter((id) => id !== blockId);
+      // Keep former block's bricks inside the parent monolit
+      m.nodeIds = Array.from(new Set((m.nodeIds || []).concat(memberNodes)));
+    }
+  }
+  pruneContainers();
+  setSelectedNodes(memberNodes);
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(true);
+  saveDraft();
+}
+
+export function deleteBlock(blockId, { deleteBricks = false } = {}) {
+  const b = getBlock(blockId);
+  if (!b) return;
+  const memberNodes = (b.nodeIds || []).slice();
+  state.bp.blocks = (state.bp.blocks || []).filter((x) => x.id !== blockId);
+  for (const m of state.bp.monolits || []) {
+    m.blockIds = (m.blockIds || []).filter((id) => id !== blockId);
+  }
+  if (deleteBricks && memberNodes.length) {
+    const delSet = new Set(memberNodes);
+    state.bp.nodes = state.bp.nodes.filter((n) => !delSet.has(n.id));
+    state.bp.edges = state.bp.edges.filter((e) => !delSet.has(e.from) && !delSet.has(e.to));
+    for (const id of delSet) delete state.nodeStatus[id];
+  }
+  pruneContainers();
+  clearSelection();
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(false);
+  saveDraft();
+}
+
+export function groupIntoMonolit({ nodeIds = [], blockIds = [], title = '', description = '' } = {}) {
+  const chosenBlockIds = new Set((blockIds || []).filter((id) => Boolean(getBlock(id))));
+  const chosenNodeIds = new Set((nodeIds || []).filter((id) => Boolean(getNode(id))));
+
+  // If any selected brick belongs to an existing Block, include that whole Block cleanly
+  for (const nid of Array.from(chosenNodeIds)) {
+    const parentBlk = findBlockForNode(nid);
+    if (parentBlk) {
+      chosenBlockIds.add(parentBlk.id);
+      chosenNodeIds.delete(nid);
+    }
+  }
+  // Remove any nodeId already inside one of chosenBlockIds
+  for (const bid of chosenBlockIds) {
+    const b = getBlock(bid);
+    if (b) {
+      for (const nid of b.nodeIds || []) chosenNodeIds.delete(nid);
+    }
+  }
+
+  const totalUnits = chosenBlockIds.size + chosenNodeIds.size;
+  if (totalUnits < 2 && !(chosenBlockIds.size === 1 && chosenNodeIds.size === 0 && (getBlock(Array.from(chosenBlockIds)[0])?.nodeIds?.length || 0) >= 2)) {
+    return null;
+  }
+
+  // Detach from any previous monolits
+  for (const m of state.bp.monolits || []) {
+    m.blockIds = (m.blockIds || []).filter((id) => !chosenBlockIds.has(id));
+    m.nodeIds = (m.nodeIds || []).filter((id) => !chosenNodeIds.has(id));
+  }
+  pruneContainers();
+
+  const monolit = {
+    id: uid('mon'),
+    title: title || ('Monolit ' + ((state.bp.monolits || []).length + 1)),
+    description: description || '',
+    blockIds: Array.from(chosenBlockIds),
+    nodeIds: Array.from(chosenNodeIds),
+  };
+
+  alignMonolitHorizontalCenter(monolit);
+
+  state.bp.monolits.push(monolit);
+  setSelectedMonolit(monolit.id);
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(true);
+  saveDraft();
+  return monolit;
+}
+
+export function ungroupMonolit(monolitId) {
+  const m = getMonolit(monolitId);
+  if (!m) return;
+  const bIds = (m.blockIds || []).slice();
+  const nIds = (m.nodeIds || []).slice();
+  state.bp.monolits = (state.bp.monolits || []).filter((x) => x.id !== monolitId);
+  setSelection({ nodeIds: nIds, blockIds: bIds });
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(true);
+  saveDraft();
+}
+
+export function deleteMonolit(monolitId, { deleteContents = false } = {}) {
+  const m = getMonolit(monolitId);
+  if (!m) return;
+  const allNodeIds = getMonolitAllNodeIds(m);
+  const bIds = new Set(m.blockIds || []);
+  state.bp.monolits = (state.bp.monolits || []).filter((x) => x.id !== monolitId);
+  if (deleteContents) {
+    state.bp.blocks = (state.bp.blocks || []).filter((b) => !bIds.has(b.id));
+    const delSet = new Set(allNodeIds);
+    state.bp.nodes = state.bp.nodes.filter((n) => !delSet.has(n.id));
+    state.bp.edges = state.bp.edges.filter((e) => !delSet.has(e.from) && !delSet.has(e.to));
+    for (const id of delSet) delete state.nodeStatus[id];
+  }
+  pruneContainers();
+  clearSelection();
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(false);
+  saveDraft();
+}
+
+/* ------------------------------------------- Saved Block Templates */
+export function buildBlockTemplateFromBlock(blockId) {
+  const b = getBlock(blockId);
+  if (!b) return null;
+  const memberNodes = (b.nodeIds || []).map(getNode).filter(Boolean);
+  if (!memberNodes.length) return null;
+  const minX = Math.min(...memberNodes.map((n) => n.x));
+  const minY = Math.min(...memberNodes.map((n) => n.y));
+  const idSet = new Set(memberNodes.map((n) => n.id));
+  const tplNodes = memberNodes
+    .slice()
+    .sort((a, c) => a.y - c.y)
+    .map((n) => ({
+      id: n.id,
+      type: n.type,
+      title: n.title || '',
+      dx: Math.round(n.x - minX),
+      dy: Math.round(n.y - minY),
+      params: JSON.parse(JSON.stringify(n.params || {})),
+    }));
+  const tplEdges = state.bp.edges
+    .filter((e) => idSet.has(e.from) && idSet.has(e.to))
+    .map((e) => ({ id: e.id, from: e.from, to: e.to, port: edgePort(e) }));
+  return {
+    title: b.title || 'Saved Block',
+    description: b.description || '',
+    nodes: tplNodes,
+    edges: tplEdges,
+  };
+}
+
+export function instantiateBlockTemplate(template, pos = null) {
+  if (!template || !Array.isArray(template.nodes) || !template.nodes.length) return null;
+  const wrapEl = $('#canvas-wrap');
+  const z = state.zoom || 1;
+  const baseX = pos && typeof pos.x === 'number'
+    ? Math.max(40, Math.round(pos.x))
+    : Math.max(40, Math.round((wrapEl.scrollLeft + wrapEl.clientWidth / 2) / z - BRICK_WIDTH / 2));
+  const baseY = pos && typeof pos.y === 'number'
+    ? Math.max(70, Math.round(pos.y))
+    : Math.max(70, Math.round((wrapEl.scrollTop + wrapEl.clientHeight / 2) / z - 80));
+
+  const idMap = new Map();
+  const newNodeIds = [];
+  for (const tn of template.nodes) {
+    const nid = uid('n');
+    idMap.set(tn.id, nid);
+    newNodeIds.push(nid);
+    state.bp.nodes.push({
+      id: nid,
+      type: tn.type,
+      title: tn.title || (catalog[tn.type] && catalog[tn.type].label) || tn.type,
+      x: Math.max(24, Math.round(baseX + (Number(tn.dx) || 0))),
+      y: Math.max(60, Math.round(baseY + (Number(tn.dy) || 0))),
+      params: JSON.parse(JSON.stringify(tn.params || {})),
+    });
+  }
+  for (const te of template.edges || []) {
+    const from = idMap.get(te.from);
+    const to = idMap.get(te.to);
+    if (from && to) state.bp.edges.push({ id: uid('e'), from, to, port: edgePort(te) });
+  }
+
+  alignNodesHorizontalCenter(newNodeIds, { minCenterX: Math.max(165, baseX + BRICK_WIDTH / 2), spaceEvenly: true });
+
+  const block = {
+    id: uid('blk'),
+    title: template.title || 'Block',
+    description: template.description || '',
+    nodeIds: newNodeIds,
+  };
+  state.bp.blocks.push(block);
+  setSelectedBlocks([block.id]);
+  pushHistory();
+  renderNodes();
+  callbacks.onGraphChange();
+  callbacks.onSelectChange(true);
+  saveDraft();
+  return block;
+}
+
+/* ------------------------------------------- Copy / Paste / Duplicate */
+let clipboard = null;
 let lastHoverCanvasPos = null;
 let pasteCount = 0;
 
@@ -77,7 +466,7 @@ export function pasteClipboardNodes() {
   const minX = Math.min(...clipboard.nodes.map((n) => n.x));
   const minY = Math.min(...clipboard.nodes.map((n) => n.y));
   const useCursor = Boolean(lastHoverCanvasPos);
-  const offsetX = useCursor ? (lastHoverCanvasPos.x - 121 - minX + (pasteCount - 1) * 24) : pasteCount * 44;
+  const offsetX = useCursor ? (lastHoverCanvasPos.x - BRICK_WIDTH / 2 - minX + (pasteCount - 1) * 24) : pasteCount * 44;
   const offsetY = useCursor ? (lastHoverCanvasPos.y - 36 - minY + (pasteCount - 1) * 24) : pasteCount * 44;
 
   const idMap = new Map();
@@ -133,16 +522,10 @@ export function duplicateNodes(ids) {
     state.bp.nodes.push(copy);
     copies.push(copy);
   }
-  // Also preserve internal connections between duplicated blocks
   if (copies.length > 1) {
     for (const e of state.bp.edges.slice()) {
       if (idMap.has(e.from) && idMap.has(e.to)) {
-        state.bp.edges.push({
-          id: uid('e'),
-          from: idMap.get(e.from),
-          to: idMap.get(e.to),
-          port: edgePort(e),
-        });
+        state.bp.edges.push({ id: uid('e'), from: idMap.get(e.from), to: idMap.get(e.to), port: edgePort(e) });
       }
     }
   }
@@ -167,6 +550,7 @@ export function deleteNodes(ids) {
   state.bp.nodes = state.bp.nodes.filter((n) => !toDelete.has(n.id));
   state.bp.edges = state.bp.edges.filter((e) => !toDelete.has(e.from) && !toDelete.has(e.to));
   for (const id of toDelete) delete state.nodeStatus[id];
+  pruneContainers();
   const remaining = selectedNodeIds().filter((id) => !toDelete.has(id));
   if (remaining.length) setSelectedNodes(remaining);
   else clearSelection();
@@ -203,36 +587,60 @@ export function addEdge(from, to, port = 'out') {
   saveDraft();
 }
 
-export function syncNodeSelectionClasses() {
-  const selSet = new Set(selectedNodeIds());
-  for (const el of $$('.node')) {
-    el.classList.toggle('selected', selSet.has(el.dataset.id));
-  }
+export function syncSelectionClasses() {
+  const nSet = new Set(selectedNodeIds());
+  const bSet = new Set(selectedBlockIds());
+  const mId = selectedMonolitId();
+  for (const el of $$('.node')) el.classList.toggle('selected', nSet.has(el.dataset.id));
+  for (const el of $$('.block-frame')) el.classList.toggle('selected', bSet.has(el.dataset.blockId));
+  for (const el of $$('.monolit-frame')) el.classList.toggle('selected', el.dataset.monolitId === mId);
 }
 
 export function selectNode(id, { switchTab = true, toggle = false } = {}) {
   if (toggle) {
-    const cur = selectedNodeIds();
-    const next = cur.includes(id) ? cur.filter((x) => x !== id) : cur.concat(id);
-    setSelectedNodes(next);
+    const curN = selectedNodeIds();
+    const curB = selectedBlockIds();
+    const nextN = curN.includes(id) ? curN.filter((x) => x !== id) : curN.concat(id);
+    setSelection({ nodeIds: nextN, blockIds: curB });
   } else {
     setSelectedNodes([id]);
   }
-  syncNodeSelectionClasses();
+  syncSelectionClasses();
+  renderEdges();
+  callbacks.onSelectChange(switchTab);
+}
+
+export function selectBlock(id, { switchTab = true, toggle = false } = {}) {
+  if (toggle) {
+    const curN = selectedNodeIds();
+    const curB = selectedBlockIds();
+    const nextB = curB.includes(id) ? curB.filter((x) => x !== id) : curB.concat(id);
+    setSelection({ nodeIds: curN, blockIds: nextB });
+  } else {
+    setSelectedBlocks([id]);
+  }
+  syncSelectionClasses();
+  renderEdges();
+  callbacks.onSelectChange(switchTab);
+}
+
+export function selectMonolit(id, { switchTab = true } = {}) {
+  setSelectedMonolit(id);
+  syncSelectionClasses();
   renderEdges();
   callbacks.onSelectChange(switchTab);
 }
 
 export function selectNodes(ids, { switchTab = true } = {}) {
   setSelectedNodes(ids);
-  syncNodeSelectionClasses();
+  syncSelectionClasses();
   renderEdges();
   callbacks.onSelectChange(switchTab);
 }
 
 export function selectEdge(id) {
   setSelectedEdge(id);
-  syncNodeSelectionClasses();
+  syncSelectionClasses();
   renderEdges();
   callbacks.onSelectChange(true);
 }
@@ -268,10 +676,10 @@ export function fitToView() {
   const wrapEl = $('#canvas-wrap');
   let minX = Infinity, minY = Infinity, maxX = 0, maxY = 0;
   for (const n of state.bp.nodes) {
-    minX = Math.min(minX, n.x);
-    minY = Math.min(minY, n.y);
-    maxX = Math.max(maxX, n.x + 260);
-    maxY = Math.max(maxY, n.y + 160);
+    minX = Math.min(minX, n.x - 60);
+    minY = Math.min(minY, n.y - 90);
+    maxX = Math.max(maxX, n.x + 300);
+    maxY = Math.max(maxY, n.y + 180);
   }
   const w = Math.max(300, maxX - minX + 120);
   const h = Math.max(300, maxY - minY + 120);
@@ -287,8 +695,8 @@ function updateCanvasBounds() {
   let maxX = 3600;
   let maxY = 2600;
   for (const n of state.bp.nodes) {
-    maxX = Math.max(maxX, n.x + 600);
-    maxY = Math.max(maxY, n.y + 500);
+    maxX = Math.max(maxX, n.x + 650);
+    maxY = Math.max(maxY, n.y + 550);
   }
   canvas.style.width = maxX + 'px';
   canvas.style.height = maxY + 'px';
@@ -296,7 +704,158 @@ function updateCanvasBounds() {
   svg.setAttribute('height', String(maxY));
 }
 
-/* ----------------------------------------------------------- Node render */
+/* ------------------------------------------- Container Frame Rendering */
+function computeBlockBounds(block) {
+  const members = (block.nodeIds || []).map(getNode).filter(Boolean);
+  if (!members.length) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of members) {
+    const { w, h } = measureBrickSize(n.id);
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + w);
+    maxY = Math.max(maxY, n.y + h);
+  }
+  const padX = 22;
+  const headerH = block.description && block.description.trim() ? 66 : 48;
+  const padBottom = 20;
+  return {
+    x: Math.max(8, Math.round(minX - padX)),
+    y: Math.max(8, Math.round(minY - headerH)),
+    w: Math.round((maxX - minX) + padX * 2),
+    h: Math.round((maxY - minY) + headerH + padBottom),
+  };
+}
+
+function computeMonolitBounds(monolit) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const coveredNodes = new Set();
+  for (const bid of monolit.blockIds || []) {
+    const b = getBlock(bid);
+    if (!b) continue;
+    for (const nid of b.nodeIds || []) coveredNodes.add(nid);
+    const bb = computeBlockBounds(b);
+    if (!bb) continue;
+    minX = Math.min(minX, bb.x);
+    minY = Math.min(minY, bb.y);
+    maxX = Math.max(maxX, bb.x + bb.w);
+    maxY = Math.max(maxY, bb.y + bb.h);
+  }
+  for (const nid of monolit.nodeIds || []) {
+    if (coveredNodes.has(nid)) continue;
+    const n = getNode(nid);
+    if (!n) continue;
+    const { w, h } = measureBrickSize(n.id);
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + w);
+    maxY = Math.max(maxY, n.y + h);
+  }
+  if (!Number.isFinite(minX)) return null;
+  const padX = 28;
+  const headerH = monolit.description && monolit.description.trim() ? 84 : 56;
+  const padBottom = 26;
+  return {
+    x: Math.max(4, Math.round(minX - padX)),
+    y: Math.max(4, Math.round(minY - headerH)),
+    w: Math.round((maxX - minX) + padX * 2),
+    h: Math.round((maxY - minY) + headerH + padBottom),
+  };
+}
+
+export function renderContainers() {
+  const blocksWrap = $('#blocks');
+  const monolitsWrap = $('#monolits');
+  if (!blocksWrap || !monolitsWrap) return;
+  blocksWrap.innerHTML = '';
+  monolitsWrap.innerHTML = '';
+
+  for (const b of state.bp.blocks || []) {
+    const rect = computeBlockBounds(b);
+    if (!rect) continue;
+    const frame = document.createElement('div');
+    frame.className = 'block-frame' + (isBlockSelected(b.id) ? ' selected' : '');
+    frame.dataset.blockId = b.id;
+    frame.style.left = rect.x + 'px';
+    frame.style.top = rect.y + 'px';
+    frame.style.width = rect.w + 'px';
+    frame.style.height = rect.h + 'px';
+
+    const head = document.createElement('div');
+    head.className = 'block-head';
+    head.title = 'Click to select Block · Drag to move all bricks inside · Shift+Click to multi-select for Monolit';
+
+    const topRow = document.createElement('div');
+    topRow.className = 'container-head-row';
+    const tag = document.createElement('span');
+    tag.className = 'container-pill pill-block';
+    tag.textContent = 'BLOCK';
+    const title = document.createElement('span');
+    title.className = 'container-title';
+    title.textContent = b.title || 'Block';
+    const count = document.createElement('span');
+    count.className = 'container-count';
+    count.textContent = (b.nodeIds || []).length + ' bricks';
+    topRow.append(tag, title, count);
+    head.appendChild(topRow);
+
+    if (b.description && b.description.trim()) {
+      const desc = document.createElement('div');
+      desc.className = 'container-desc';
+      desc.textContent = b.description.trim();
+      desc.title = b.description.trim();
+      head.appendChild(desc);
+    }
+
+    frame.appendChild(head);
+    blocksWrap.appendChild(frame);
+  }
+
+  for (const m of state.bp.monolits || []) {
+    const rect = computeMonolitBounds(m);
+    if (!rect) continue;
+    const frame = document.createElement('div');
+    frame.className = 'monolit-frame' + (selectedMonolitId() === m.id ? ' selected' : '');
+    frame.dataset.monolitId = m.id;
+    frame.style.left = rect.x + 'px';
+    frame.style.top = rect.y + 'px';
+    frame.style.width = rect.w + 'px';
+    frame.style.height = rect.h + 'px';
+
+    const head = document.createElement('div');
+    head.className = 'monolit-head';
+    head.title = 'Click to select Monolit · Drag to move entire flow group';
+
+    const topRow = document.createElement('div');
+    topRow.className = 'container-head-row';
+    const tag = document.createElement('span');
+    tag.className = 'container-pill pill-monolit';
+    tag.textContent = 'MONOLIT';
+    const title = document.createElement('span');
+    title.className = 'container-title';
+    title.textContent = m.title || 'Monolit';
+    const count = document.createElement('span');
+    count.className = 'container-count';
+    const bCount = (m.blockIds || []).length;
+    const totalBricks = getMonolitAllNodeIds(m).length;
+    count.textContent = (bCount ? bCount + ' block' + (bCount === 1 ? '' : 's') + ' · ' : '') + totalBricks + ' bricks';
+    topRow.append(tag, title, count);
+    head.appendChild(topRow);
+
+    if (m.description && m.description.trim()) {
+      const desc = document.createElement('div');
+      desc.className = 'container-desc monolit-desc';
+      desc.textContent = m.description.trim();
+      desc.title = m.description.trim();
+      head.appendChild(desc);
+    }
+
+    frame.appendChild(head);
+    monolitsWrap.appendChild(frame);
+  }
+}
+
+/* ----------------------------------------------------------- Brick render */
 export function renderNodes() {
   updateCanvasBounds();
   const wrap = $('#nodes');
@@ -340,7 +899,7 @@ export function renderNodes() {
       const badge = document.createElement('span');
       badge.className = 'node-badge badge-bypass';
       badge.textContent = '⤼ BYPASS';
-      badge.title = 'Bypass enabled — block skipped; bypass pointer active';
+      badge.title = 'Bypass enabled — brick skipped; bypass pointer active';
       head.appendChild(badge);
     } else if (issues && issues.errors.length) {
       const badge = document.createElement('span');
@@ -360,7 +919,7 @@ export function renderNodes() {
     testBtn.className = 'node-test-btn';
     testBtn.type = 'button';
     testBtn.textContent = 'Test';
-    testBtn.title = 'Test this block in the live browser';
+    testBtn.title = 'Test this brick in the live browser';
     testBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       selectNode(n.id, { switchTab: true });
@@ -401,25 +960,25 @@ export function renderNodes() {
       hTrue.className = 'handle out port-true';
       hTrue.dataset.port = 'true';
       hTrue.textContent = 'T';
-      hTrue.title = 'True branch — drag to next block when condition passes';
+      hTrue.title = 'True branch — drag to next brick when condition passes';
       const hFalse = document.createElement('div');
       hFalse.className = 'handle out port-false';
       hFalse.dataset.port = 'false';
       hFalse.textContent = 'F';
-      hFalse.title = 'False branch — drag to next block when condition is false';
+      hFalse.title = 'False branch — drag to next brick when condition is false';
       el.append(hTrue, hFalse);
     } else {
       const hout = document.createElement('div');
       hout.className = 'handle out port-out';
       hout.dataset.port = 'out';
-      hout.title = 'Drag to another block to connect';
+      hout.title = 'Drag to another brick to connect';
       el.appendChild(hout);
     }
 
     const herr = document.createElement('div');
     herr.className = 'handle out port-error';
     herr.dataset.port = 'error';
-    herr.title = 'On error — drag to an error-recovery block';
+    herr.title = 'On error — drag to an error-recovery brick';
     el.appendChild(herr);
 
     if (isBypassed) {
@@ -427,13 +986,14 @@ export function renderNodes() {
       hBypass.className = 'handle out port-bypass';
       hBypass.dataset.port = 'bypass';
       hBypass.textContent = '⤼';
-      hBypass.title = 'Bypass output pointer — drag to target block to skip intermediate blocks';
+      hBypass.title = 'Bypass output pointer — drag to target brick to skip intermediate bricks';
       el.appendChild(hBypass);
     }
 
     wrap.appendChild(el);
   }
 
+  renderContainers();
   renderEdges();
   renderHint();
   updateValidationBadge();
@@ -501,7 +1061,6 @@ function edgePath(a, b, port = 'out') {
   return `M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}`;
 }
 
-/** Exact cubic Bezier midpoint at t = 0.5 so labels & delete button sit directly on the curve. */
 function edgeMidpoint(a, b, port = 'out') {
   const { c1x, c1y, c2x, c2y } = edgeControlPoints(a, b, port);
   return {
@@ -517,8 +1076,6 @@ const PORT_META = {
   false: { marker: 'url(#arrow-false)', label: 'false' },
   error: { marker: 'url(#arrow-error)', label: 'on error' },
 };
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function renderEdges() {
   const svg = $('#edges');
@@ -560,7 +1117,6 @@ export function renderEdges() {
       g.appendChild(txt);
     }
 
-    // Inline delete button right on the selected connection line
     if (isSel) {
       const delG = document.createElementNS(SVG_NS, 'g');
       delG.setAttribute('class', 'edge-del-btn');
@@ -621,7 +1177,6 @@ export function bindCanvas() {
     setZoom((state.zoom || 1) + delta);
   }, { passive: false });
 
-  // Track pointer position over the grid for cursor-targeted Ctrl+V paste
   wrapEl.addEventListener('mousemove', (ev) => {
     lastHoverCanvasPos = clientToCanvas(ev.clientX, ev.clientY);
   });
@@ -629,7 +1184,7 @@ export function bindCanvas() {
     lastHoverCanvasPos = null;
   });
 
-  // Drag-and-drop blocks from the left palette directly onto the flow grid
+  // Drag-and-drop from Palette: supports BOTH individual Bricks and Saved Blocks!
   let dropGhost = null;
   function clearDropGhost() {
     wrapEl.classList.remove('drag-over');
@@ -641,18 +1196,20 @@ export function bindCanvas() {
 
   wrapEl.addEventListener('dragover', (ev) => {
     const types = ev.dataTransfer && ev.dataTransfer.types ? Array.from(ev.dataTransfer.types) : [];
-    if (!types.includes('application/x-webflow-block') && !types.includes('text/plain')) return;
+    const isTpl = types.includes('application/x-webflow-block-template');
+    const isBrick = types.includes('application/x-webflow-block') || types.includes('text/plain');
+    if (!isTpl && !isBrick) return;
     ev.preventDefault();
     if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
     wrapEl.classList.add('drag-over');
     const pt = clientToCanvas(ev.clientX, ev.clientY);
     if (!dropGhost) {
       dropGhost = document.createElement('div');
-      dropGhost.className = 'drop-preview';
-      dropGhost.textContent = 'Drop block here';
+      dropGhost.className = 'drop-preview' + (isTpl ? ' drop-preview-block' : '');
+      dropGhost.textContent = isTpl ? 'Drop saved Block here' : 'Drop brick here';
       $('#canvas').appendChild(dropGhost);
     }
-    dropGhost.style.left = Math.max(0, Math.round(pt.x - 121)) + 'px';
+    dropGhost.style.left = Math.max(0, Math.round(pt.x - BRICK_WIDTH / 2)) + 'px';
     dropGhost.style.top = Math.max(0, Math.round(pt.y - 36)) + 'px';
   });
 
@@ -661,25 +1218,36 @@ export function bindCanvas() {
   });
 
   wrapEl.addEventListener('drop', (ev) => {
-    const blockType =
+    const tplId = ev.dataTransfer && ev.dataTransfer.getData('application/x-webflow-block-template');
+    const brickType =
       (ev.dataTransfer && ev.dataTransfer.getData('application/x-webflow-block')) ||
       (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) ||
       '';
     clearDropGhost();
-    if (!blockType || !catalog[blockType]) return;
+    if (tplId) {
+      const tpl = (state.blockTemplates || []).find((t) => t.id === tplId);
+      if (tpl) {
+        ev.preventDefault();
+        const pt = clientToCanvas(ev.clientX, ev.clientY);
+        instantiateBlockTemplate(tpl, {
+          x: Math.max(24, Math.round(pt.x - BRICK_WIDTH / 2)),
+          y: Math.max(70, Math.round(pt.y - 36)),
+        });
+      }
+      return;
+    }
+    if (!brickType || !catalog[brickType]) return;
     ev.preventDefault();
     const pt = clientToCanvas(ev.clientX, ev.clientY);
-    addNodeOfType(blockType, {
-      x: Math.max(0, Math.round(pt.x - 121)),
+    addNodeOfType(brickType, {
+      x: Math.max(0, Math.round(pt.x - BRICK_WIDTH / 2)),
       y: Math.max(0, Math.round(pt.y - 36)),
     });
   });
 
   wrapEl.addEventListener('mousedown', (ev) => {
-    // Ignore clicks inside floating zoom bar
     if (ev.target.closest('#zoom-bar')) return;
 
-    // Middle-mouse or Space+left-click pan
     if (ev.button === 1 || (ev.button === 0 && spacePanning)) {
       ev.preventDefault();
       startCanvasPan(wrapEl, ev);
@@ -687,7 +1255,7 @@ export function bindCanvas() {
     }
     if (ev.button !== 0) return;
 
-    // Inline delete button on a selected connection line
+    // 1. Inline delete button on selected edge
     const edgeDel = ev.target.closest && ev.target.closest('g.edge-del-btn');
     if (edgeDel) {
       ev.preventDefault();
@@ -696,6 +1264,7 @@ export function bindCanvas() {
       return;
     }
 
+    // 2. Brick output handle (drag-to-connect)
     const outHandle = ev.target.closest && ev.target.closest('.handle.out');
     const nodeEl = ev.target.closest && ev.target.closest('.node');
     if (outHandle && nodeEl) {
@@ -704,6 +1273,7 @@ export function bindCanvas() {
       return;
     }
 
+    // 3. Brick card click / drag
     if (nodeEl) {
       if (ev.target.closest('input, button, select, textarea, a')) return;
       const nid = nodeEl.dataset.id;
@@ -711,18 +1281,16 @@ export function bindCanvas() {
       if (multiKey) {
         selectNode(nid, { toggle: true });
         ev.preventDefault();
-        if (isNodeSelected(nid)) startMultiNodeDrag(ev);
+        if (isNodeSelected(nid)) startNodeGroupDrag(ev, selectedNodeIds());
         return;
       }
-      // If clicking a node that is already part of a multi-selection, preserve the group so drag moves all of them!
-      if (!isNodeSelected(nid)) {
-        selectNode(nid);
-      }
+      if (!isNodeSelected(nid)) selectNode(nid);
       ev.preventDefault();
-      startMultiNodeDrag(ev, nid);
+      startNodeGroupDrag(ev, selectedNodeIds(), nid);
       return;
     }
 
+    // 4. Connection line click
     const edgeG = ev.target.closest && ev.target.closest('g.edge');
     if (edgeG) {
       selectEdge(edgeG.dataset.id);
@@ -730,7 +1298,44 @@ export function bindCanvas() {
       return;
     }
 
-    // Empty canvas mousedown: start marquee multi-select box!
+    // 5. Block header click / drag (moves all member bricks together!)
+    const blockHead = ev.target.closest && ev.target.closest('.block-head');
+    if (blockHead) {
+      const frame = blockHead.closest('.block-frame');
+      const bid = frame && frame.dataset.blockId;
+      if (bid) {
+        const multiKey = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+        if (multiKey) {
+          selectBlock(bid, { toggle: true });
+        } else if (!isBlockSelected(bid)) {
+          selectBlock(bid);
+        }
+        ev.preventDefault();
+        const moveIds = new Set(selectedNodeIds());
+        for (const sbId of selectedBlockIds()) {
+          const b = getBlock(sbId);
+          if (b) for (const nid of b.nodeIds || []) moveIds.add(nid);
+        }
+        startNodeGroupDrag(ev, Array.from(moveIds));
+        return;
+      }
+    }
+
+    // 6. Monolit header click / drag (moves entire monolit: nested blocks + bricks!)
+    const monolitHead = ev.target.closest && ev.target.closest('.monolit-head');
+    if (monolitHead) {
+      const frame = monolitHead.closest('.monolit-frame');
+      const mid = frame && frame.dataset.monolitId;
+      if (mid) {
+        selectMonolit(mid);
+        ev.preventDefault();
+        const m = getMonolit(mid);
+        startNodeGroupDrag(ev, getMonolitAllNodeIds(m));
+        return;
+      }
+    }
+
+    // 7. Empty canvas drag -> marquee multi-selection
     ev.preventDefault();
     startMarqueeSelect(ev);
   });
@@ -740,7 +1345,8 @@ function startMarqueeSelect(ev) {
   const canvas = $('#canvas');
   const start = clientToCanvas(ev.clientX, ev.clientY);
   const additive = ev.shiftKey || ev.ctrlKey || ev.metaKey;
-  const baseSel = additive ? selectedNodeIds().slice() : [];
+  const baseNodes = additive ? selectedNodeIds().slice() : [];
+  const baseBlocks = additive ? selectedBlockIds().slice() : [];
 
   const box = document.createElement('div');
   box.className = 'selection-box';
@@ -769,18 +1375,17 @@ function startMarqueeSelect(ev) {
     box.style.width = w + 'px';
     box.style.height = h + 'px';
 
-    const hitIds = [];
+    const hitNodes = [];
     for (const n of state.bp.nodes) {
-      const el = $('.node[data-id="' + n.id + '"]');
-      const nw = el ? el.offsetWidth : 242;
-      const nh = el ? el.offsetHeight : 90;
-      const intersects = n.x < x2 && (n.x + nw) > x1 && n.y < y2 && (n.y + nh) > y1;
-      if (intersects) hitIds.push(n.id);
+      const { w: nw, h: nh } = measureBrickSize(n.id);
+      if (n.x < x2 && (n.x + nw) > x1 && n.y < y2 && (n.y + nh) > y1) hitNodes.push(n.id);
     }
 
-    const combined = additive ? baseSel.concat(hitIds) : hitIds;
-    setSelectedNodes(combined);
-    syncNodeSelectionClasses();
+    setSelection({
+      nodeIds: additive ? baseNodes.concat(hitNodes) : hitNodes,
+      blockIds: additive ? baseBlocks : [],
+    });
+    syncSelectionClasses();
     renderEdges();
   };
 
@@ -791,12 +1396,12 @@ function startMarqueeSelect(ev) {
     if (!dragging) {
       if (!additive) {
         clearSelection();
-        syncNodeSelectionClasses();
+        syncSelectionClasses();
         renderEdges();
       }
       callbacks.onSelectChange(false);
     } else {
-      callbacks.onSelectChange(selectedNodeIds().length > 0);
+      callbacks.onSelectChange(selectedNodeIds().length > 0 || selectedBlockIds().length > 0);
     }
   };
 
@@ -821,13 +1426,13 @@ function startCanvasPan(wrapEl, ev) {
   document.addEventListener('mouseup', onUp);
 }
 
-function startMultiNodeDrag(ev, clickedId = null) {
-  const ids = selectedNodeIds();
-  if (!ids.length) return;
+function startNodeGroupDrag(ev, nodeIds, clickedSingleNodeId = null) {
+  const uniq = Array.from(new Set((nodeIds || []).filter(Boolean)));
+  if (!uniq.length) return;
   const items = [];
   let minOrigX = Infinity;
   let minOrigY = Infinity;
-  for (const id of ids) {
+  for (const id of uniq) {
     const n = getNode(id);
     const el = $('.node[data-id="' + id + '"]');
     if (!n || !el) continue;
@@ -846,15 +1451,15 @@ function startMultiNodeDrag(ev, clickedId = null) {
     let dx = (e.clientX - startX) / z;
     let dy = (e.clientY - startY) / z;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
-    // Clamp group movement so no block goes negative
-    if (minOrigX + dx < 0) dx = -minOrigX;
-    if (minOrigY + dy < 0) dy = -minOrigY;
+    if (minOrigX + dx < 24) dx = 24 - minOrigX;
+    if (minOrigY + dy < 40) dy = 40 - minOrigY;
     for (const item of items) {
       item.n.x = Math.round(item.origX + dx);
       item.n.y = Math.round(item.origY + dy);
       item.el.style.left = item.n.x + 'px';
       item.el.style.top = item.n.y + 'px';
     }
+    renderContainers();
     renderEdges();
   };
 
@@ -865,10 +1470,10 @@ function startMultiNodeDrag(ev, clickedId = null) {
       pushHistory();
       updateCanvasBounds();
       saveDraft();
+      renderContainers();
       renderEdges();
-    } else if (clickedId && ids.length > 1) {
-      // Plain click (without dragging) on one block inside a multi-selection narrows selection to that block
-      selectNode(clickedId);
+    } else if (clickedSingleNodeId && uniq.length > 1) {
+      selectNode(clickedSingleNodeId);
     }
   };
 
